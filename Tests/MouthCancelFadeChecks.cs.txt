@@ -1,0 +1,21 @@
+var asm=typeof(Samon.FacialExpressionEditor.Editor.FxImporter).Assembly;
+object Call(string type,string method,params object[] args)=>asm.GetType("Samon.FacialExpressionEditor.Editor."+type).GetMethod(method,System.Reflection.BindingFlags.Public|System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static).Invoke(null,args);
+var fee=McpSnippet.All<Samon.FacialExpressionEditor.FacialExpressionAvatar>(true).First(f=>!EditorSceneManager.IsPreviewSceneObject(f)&&f.expressionSet&&f.name=="NSL_NagiyaRuri_BR-GN_FEE");
+var root=fee.GetComponentInParent<VRC.SDK3.Avatars.Components.VRCAvatarDescriptor>().gameObject;
+var set=fee.expressionSet;var snapshot=EditorJsonUtility.ToJson(set);
+var plan=Call("FaceControlPlan","Create",set,Call("BuildPlan","Create",set),root);
+var checks=new System.Collections.Generic.List<string>();
+foreach(var active in new[]{(string)null,"FEE/TestActive"}) {
+ var context=new nadena.dev.ndmf.animator.CloneContext(nadena.dev.ndmf.animator.VRChatPlatformAnimatorBindings.Instance);
+ var layer=(nadena.dev.ndmf.animator.VirtualLayer)Call("GenerateFxPass","BuildMouthCancelerLayer",context,plan,root,false,null,active,null);
+ var states=layer.AllReachableNodes().OfType<nadena.dev.ndmf.animator.VirtualState>().ToArray();
+ var transitions=states.SelectMany(s=>s.Transitions).ToArray();
+ if(!transitions.All(t=>t.HasFixedDuration&&Mathf.Approximately(t.Duration,.1f)&&t.ExitTime==null))throw new Exception("Incorrect fade duration");
+ if(!transitions.Any(t=>t.Conditions.Any(c=>c.parameter=="Viseme"&&c.mode==UnityEditor.Animations.AnimatorConditionMode.NotEqual))||!transitions.Any(t=>t.Conditions.Any(c=>c.parameter=="Viseme"&&c.mode==UnityEditor.Animations.AnimatorConditionMode.Equals)))throw new Exception("Speech conditions changed");
+ if(transitions.Any(t=>t.Conditions.Any(c=>c.parameter=="Voice")))throw new Exception("Unexpected Voice condition");
+ checks.Add((active??"Single target")+": all "+transitions.Length+" transitions fade 0.1 seconds; Viseme conditions preserved");
+}
+var bindings=(System.Collections.Generic.List<EditorCurveBinding>)Call("FaceControlPlan","ResolveMouthShapes",set,root);
+
+if(snapshot!=EditorJsonUtility.ToJson(set))throw new Exception("Source settings changed");
+return new {avatar=root.name,shapes=bindings.Count,checks,sourceSettingsUnchanged=true};

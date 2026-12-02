@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using nadena.dev.modular_avatar.core;
 using UnityEditor;
 using UnityEngine;
 using VRC.SDK3.Avatars.Components;
@@ -181,6 +182,7 @@ namespace Samon.FacialExpressionEditor.Editor
             {
                 var clone = Object.Instantiate(source, holder.transform);
                 clone.name = source.name;
+                ApplyScaleAdjusters(clone);
                 StripNonRenderComponents(clone);
                 clone.transform.SetParent(null, false);
                 clone.hideFlags = HideFlags.HideAndDontSave;
@@ -189,6 +191,34 @@ namespace Samon.FacialExpressionEditor.Editor
             finally
             {
                 Object.DestroyImmediate(holder);
+            }
+        }
+
+        private static void ApplyScaleAdjusters(GameObject clone)
+        {
+            // Match MA's skinning adjustment before its components are stripped.
+            // Scaling the original transform would also scale descendant bones,
+            // unlike Scale Adjuster. Use a separate bone for each adjusted transform.
+            var replacements = new Dictionary<Transform, Transform>();
+            foreach (var adjuster in clone.GetComponentsInChildren<ModularAvatarScaleAdjuster>(true))
+            {
+                var proxy = new GameObject("__FacialExpressionEditor_ScaleProxy").transform;
+                proxy.SetParent(adjuster.transform, false);
+                proxy.localScale = adjuster.Scale;
+                replacements.Add(adjuster.transform, proxy);
+            }
+            if (replacements.Count == 0) return;
+            foreach (var renderer in clone.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
+                var bones = renderer.bones;
+                var changed = false;
+                for (var i = 0; i < bones.Length; i++)
+                {
+                    if (bones[i] == null || !replacements.TryGetValue(bones[i], out var proxy)) continue;
+                    bones[i] = proxy;
+                    changed = true;
+                }
+                if (changed) renderer.bones = bones;
             }
         }
 

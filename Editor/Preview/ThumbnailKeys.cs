@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using nadena.dev.modular_avatar.core;
 using UnityEditor;
 using UnityEngine;
 
@@ -17,7 +18,7 @@ namespace Samon.FacialExpressionEditor.Editor
         public static string FaceHash(GameObject avatar, ExpressionSet set = null)
         {
             var hash = new Hash128();
-            hash.Append("appearance-preview-v4");
+            hash.Append("appearance-preview-v5");
             AppendVector(ref hash, avatar.transform.lossyScale);
             foreach (var transform in avatar.GetComponentsInChildren<Transform>(true))
             {
@@ -32,6 +33,11 @@ namespace Samon.FacialExpressionEditor.Editor
                     AppendVector(ref hash, transform.localScale);
                 }
                 hash.Append(transform.gameObject.activeSelf ? 1 : 0);
+            }
+            foreach (var adjuster in avatar.GetComponentsInChildren<ModularAvatarScaleAdjuster>(true))
+            {
+                hash.Append(AnimationUtility.CalculateTransformPath(adjuster.transform, avatar.transform));
+                AppendVector(ref hash, adjuster.Scale);
             }
             var descriptor = avatar.GetComponent<VRC.SDK3.Avatars.Components.VRCAvatarDescriptor>();
             if (descriptor != null)

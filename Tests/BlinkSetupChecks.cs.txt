@@ -54,7 +54,11 @@ try{
  var loop=(AnimationClip)Call("BlinkPoseUtility","Loop",pose,root,set);
  try {
   var curve=AnimationUtility.GetEditorCurve(loop,close);
-  Check(curve.Evaluate(0)==0 && Mathf.Approximately(curve.Evaluate(2.46f),42) && curve.Evaluate(10)==0,"Generated preview loops between avatar open value and edited closed pose");
+  var blinkType=asm.GetType("Samon.FacialExpressionEditor.Editor.GenerateFxPass");
+  var staticFlags=System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic;
+  var closedTime=(float)blinkType.GetField("BlinkClosedPreviewTime",staticFlags).GetRawConstantValue();
+  var duration=(float)blinkType.GetField("BlinkLoopDuration",staticFlags).GetRawConstantValue();
+  Check(curve.Evaluate(0)==0 && Mathf.Approximately(curve.Evaluate(closedTime),42) && curve.Evaluate(duration)==0,"Generated preview loops between avatar open value and edited closed pose");
   built=Build(Plan());Check(Curve(built,close).Evaluate(0)==42,"Fixed transition shares the edited closed pose");
  }finally{UnityEngine.Object.DestroyImmediate(loop);}
  set.blinkAnimation=blink;

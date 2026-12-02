@@ -39,7 +39,7 @@ namespace Samon.FacialExpressionEditor.Editor
             using (new EditorGUI.DisabledScope(true)) EditorGUILayout.ObjectField("専用クリップ", Set.blinkPose, typeof(AnimationClip), false);
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (GUILayout.Button(_playing ? "停止して目閉じを確認" : "瞬きを再生")) { _playing = !_playing; _started = EditorApplication.timeSinceStartup - 2.3; }
+                if (GUILayout.Button(_playing ? "停止して目閉じを確認" : "瞬きを再生")) { _playing = !_playing; _started = EditorApplication.timeSinceStartup - (GenerateFxPass.BlinkFirstStart - .1f); }
                 if (GUILayout.Button("表示を更新")) Refresh();
             }
             using (new EditorGUILayout.HorizontalScope())
@@ -54,7 +54,7 @@ namespace Samon.FacialExpressionEditor.Editor
                         _loop = BlinkPoseUtility.Loop(Set.blinkPose, Root, Set); _source = Set.blinkPose; _dirty = EditorUtility.GetDirtyCount(_source);
                     }
                     // The loop has exactly the same curves as the build. Sample its first closure for pose preview.
-                    var time = _playing ? (float)((EditorApplication.timeSinceStartup - _started) % 10) : 2.46f;
+                    var time = _playing ? (float)((EditorApplication.timeSinceStartup - _started) % GenerateFxPass.BlinkLoopDuration) : GenerateFxPass.BlinkClosedPreviewTime;
                     _preview.Apply(_loop, _loop.length > 0 ? time / _loop.length : 0);
                     var texture = _preview.RenderStatic(384);
                     try { GUI.DrawTexture(rect, texture, ScaleMode.ScaleToFit); } finally { DestroyImmediate(texture); }

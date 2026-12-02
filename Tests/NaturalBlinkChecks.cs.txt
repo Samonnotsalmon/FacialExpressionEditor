@@ -1,0 +1,31 @@
+var type=typeof(Samon.FacialExpressionEditor.Editor.FxImporter).Assembly.GetType("Samon.FacialExpressionEditor.Editor.GenerateFxPass");
+var flags=System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic;
+var method=type.GetMethod("BlinkCurve",flags);
+var checks=new System.Collections.Generic.List<string>();
+void Check(bool ok,string name){if(!ok)throw new Exception(name);checks.Add(name);}
+float duration=(float)type.GetField("BlinkLoopDuration",flags).GetRawConstantValue();
+float poseTime=(float)type.GetField("BlinkClosedPreviewTime",flags).GetRawConstantValue();
+AnimationCurve Curve(float open,float closed)=>(AnimationCurve)method.Invoke(null,new object[]{open,closed});
+var randomBefore=JsonUtility.ToJson(UnityEngine.Random.state);
+foreach(var range in new[]{new Vector2(0,100),new Vector2(20,75),new Vector2(80,10),new Vector2(30,30)}) {
+ var c=Curve(range.x,range.y);var keys=c.keys;
+ Check(keys[0].time==0&&keys.Last().time==duration&&c.Evaluate(0)==range.x&&c.Evaluate(duration)==range.x,"Loop seam remains open: "+range);
+ Check(Mathf.Abs(c.Evaluate(poseTime)-range.y)<.001f,"Stopped preview shows full configured closure: "+range);
+ bool bounded=true;
+ for(float t=0;t<=duration;t+=.001f){float v=c.Evaluate(t);if(v<Mathf.Min(range.x,range.y)-.001f||v>Mathf.Max(range.x,range.y)+.001f)bounded=false;}
+ Check(bounded,"No overshoot or out-of-range shape weights: "+range);
+ var starts=new System.Collections.Generic.List<float>();
+ for(int i=1;i<keys.Length-1;i+=4){
+  starts.Add(keys[i].time);
+  Check(keys[i+1].time-keys[i].time<keys[i+3].time-keys[i+2].time,"Closing faster than reopening: "+range+" / "+starts.Count);
+  Check(keys[i].inTangent==0&&keys[i].outTangent==0&&keys[i+3].inTangent==0&&keys[i+3].outTangent==0,"Smooth motion starts and ends at rest: "+range+" / "+starts.Count);
+ }
+ var gaps=starts.Skip(1).Select((s,i)=>s-starts[i]).ToArray();
+ Check(gaps.Any(g=>g<.5f)&&gaps.Any(g=>g>4f),"Includes double blink and longer pauses: "+range);
+ Check(keys.Select(k=>k.time).SequenceEqual(Curve(0,100).keys.Select(k=>k.time)),"All eyelid shapes share timing: "+range);
+}
+Check(randomBefore==JsonUtility.ToJson(UnityEngine.Random.state),"Generation does not change global random state");
+var curve=Curve(0,100);
+var start=curve.keys[1].time;var close=curve.keys[2].time;
+Check(curve.Evaluate(Mathf.Lerp(start,close,.25f))<22f,"Closing uses easing rather than linear interpolation");
+return new {count=checks.Count,checks};

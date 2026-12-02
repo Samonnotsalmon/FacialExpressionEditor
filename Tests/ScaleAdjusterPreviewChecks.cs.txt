@@ -1,0 +1,60 @@
+// Run in Unity through execute_code. Expected positions use explicit skinning matrices.
+var checks = new System.Collections.Generic.List<string>();
+void Check(bool ok, string name) { if (!ok) throw new Exception(name); checks.Add(name); }
+var asm = typeof(Samon.FacialExpressionEditor.Editor.FxImporter).Assembly;
+var type = asm.GetType("Samon.FacialExpressionEditor.Editor.FacePreview");
+var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+var hashMethod = asm.GetType("Samon.FacialExpressionEditor.Editor.ThumbnailKeys").GetMethod("FaceHash");
+string Hash(GameObject o) => (string)hashMethod.Invoke(null, new object[]{o,null});
+var scene = EditorSceneManager.NewPreviewScene();
+var root = new GameObject("Scale Adjuster fixture");
+SceneManager.MoveGameObjectToScene(root, scene);
+var mesh = new Mesh();
+var material = new Material(Shader.Find("Unlit/Color"));
+try {
+ var neck = new GameObject("Neck").transform; neck.SetParent(root.transform,false);
+ var head = new GameObject("Head").transform; head.SetParent(neck,false); head.localPosition=Vector3.up*.1f;
+ var neckAdjust = neck.gameObject.AddComponent<nadena.dev.modular_avatar.core.ModularAvatarScaleAdjuster>();
+ neckAdjust.Scale=new Vector3(.8f,.7f,.9f);
+ var headAdjust = head.gameObject.AddComponent<nadena.dev.modular_avatar.core.ModularAvatarScaleAdjuster>();
+ headAdjust.Scale=new Vector3(.85f,.75f,.95f);
+ mesh.vertices=new[]{new Vector3(-.1f,0,0),new Vector3(.1f,0,0),new Vector3(0,.2f,0)};
+ mesh.triangles=new[]{0,1,2};
+ mesh.boneWeights=new[]{new BoneWeight{boneIndex0=0,weight0=1},new BoneWeight{boneIndex0=1,weight0=1},new BoneWeight{boneIndex0=0,weight0=.4f,boneIndex1=1,weight1=.6f}};
+ mesh.bindposes=new[]{neck.worldToLocalMatrix,head.worldToLocalMatrix};
+ mesh.RecalculateNormals();mesh.RecalculateBounds();
+ var face=new GameObject("Face").AddComponent<SkinnedMeshRenderer>();face.transform.SetParent(root.transform,false);
+ face.sharedMesh=mesh;face.sharedMaterial=material;face.bones=new[]{neck,head};face.rootBone=neck;
+ foreach(var scale in new[]{.5f,1f,1.2f}) {
+  root.transform.localScale=Vector3.one*scale;
+  face.transform.localScale=new Vector3(.9f,1.15f,1.2f);
+  neck.localRotation=Quaternion.Euler(0,0,12);
+  var preview=Activator.CreateInstance(type,new object[]{root,null});
+  try {
+   var clone=(GameObject)type.GetField("_clone",flags).GetValue(preview);
+   var texture=(Texture2D)type.GetMethod("RenderStatic").Invoke(preview,new object[]{32});
+   UnityEngine.Object.DestroyImmediate(texture);
+   var baked=clone.transform.Find("Face").GetComponentInChildren<MeshFilter>();
+   var vertices=baked.sharedMesh.vertices;
+   var neckMatrix=neck.localToWorldMatrix*Matrix4x4.Scale(neckAdjust.Scale)*mesh.bindposes[0];
+   var headMatrix=head.localToWorldMatrix*Matrix4x4.Scale(headAdjust.Scale)*mesh.bindposes[1];
+   for(int i=0;i<vertices.Length;i++) {
+    var w=mesh.boneWeights[i];
+    var expected=(w.boneIndex0==0?neckMatrix:headMatrix).MultiplyPoint3x4(mesh.vertices[i])*w.weight0;
+    expected+=headMatrix.MultiplyPoint3x4(mesh.vertices[i])*w.weight1;
+    Check(Vector3.Distance(expected,baked.transform.TransformPoint(vertices[i]))<.0001f,"Skinning matches independent MA scales at root "+scale+", vertex "+i);
+   }
+   Check(clone.GetComponentsInChildren<nadena.dev.modular_avatar.core.ModularAvatarScaleAdjuster>(true).Length==0,"No MA scripts remain in preview "+scale);
+   Check(clone.transform.Find("Neck/Head").localScale==head.localScale,"Parent adjustment does not cascade to child bone "+scale);
+  } finally { ((IDisposable)preview).Dispose(); }
+ }
+ Check(face.bones.SequenceEqual(new[]{neck,head}) && face.sharedMesh==mesh,"Source bones and shared mesh remain unchanged");
+ var before=Hash(root);headAdjust.Scale=Vector3.one;
+ Check(Hash(root)!=before,"Changing Scale Adjuster invalidates cached photographs");
+ before=Hash(root);UnityEngine.Object.DestroyImmediate(headAdjust);
+ Check(Hash(root)!=before,"Removing Scale Adjuster invalidates cached photographs");
+ return checks;
+} finally {
+ UnityEngine.Object.DestroyImmediate(root);UnityEngine.Object.DestroyImmediate(mesh);UnityEngine.Object.DestroyImmediate(material);
+ EditorSceneManager.ClosePreviewScene(scene);
+}

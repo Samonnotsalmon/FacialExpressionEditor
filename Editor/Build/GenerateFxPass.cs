@@ -569,27 +569,41 @@ namespace Samon.FacialExpressionEditor.Editor
         }
 
         /// <summary>
-        /// まばたきのカーブ。毎回同じ間隔だと機械的に見えるので、10秒の中で間隔を変えて3回まばたきする。
+        /// 速く閉じてゆっくり開く。長めの固定パターンで間隔・速度を変え、時々二連続で瞬く。
+        /// 全シェイプで同じ時刻を使うため、左右の目や補助シェイプも同期する。
         /// </summary>
+        internal const float BlinkLoopDuration = 30f;
+        internal const float BlinkFirstStart = 2.4f;
+        internal const float BlinkClosedPreviewTime = BlinkFirstStart + 0.08f;
+
         internal static AnimationCurve BlinkCurve(float open, float closed)
         {
             var keys = new List<Keyframe> { new Keyframe(0, open) };
-            foreach (var start in new[] { 2.4f, 5.9f, 8.6f })
+            // Seconds: start, closing, closed hold, reopening. Deterministic across
+            // preview/build and bindings; do not consume Unity's global random state.
+            foreach (var (start, closing, hold, opening) in new[]
+            {
+                (BlinkFirstStart, .07f, .015f, .15f),
+                (6.1f, .065f, .01f, .14f),
+                (8.8f, .075f, .015f, .17f),
+                (13.3f, .07f, .01f, .15f),
+                (13.68f, .06f, .01f, .13f),
+                (17.2f, .08f, .015f, .18f),
+                (20.3f, .065f, .01f, .145f),
+                (24.7f, .075f, .015f, .16f),
+                (27.4f, .07f, .01f, .15f)
+            })
             {
                 keys.Add(new Keyframe(start, open));
-                keys.Add(new Keyframe(start + 0.06f, closed));
-                keys.Add(new Keyframe(start + 0.1f, closed));
-                keys.Add(new Keyframe(start + 0.2f, open));
+                keys.Add(new Keyframe(start + closing, closed));
+                keys.Add(new Keyframe(start + closing + hold, closed));
+                keys.Add(new Keyframe(start + closing + hold + opening, open));
             }
-            keys.Add(new Keyframe(10f, open));
+            keys.Add(new Keyframe(BlinkLoopDuration, open));
 
-            var curve = new AnimationCurve(keys.ToArray());
-            for (var i = 0; i < curve.length; i++)
-            {
-                AnimationUtility.SetKeyLeftTangentMode(curve, i, AnimationUtility.TangentMode.Linear);
-                AnimationUtility.SetKeyRightTangentMode(curve, i, AnimationUtility.TangentMode.Linear);
-            }
-            return curve;
+            // Zero tangents ease into/out of each pose without overshooting the
+            // configured open/closed values (also works for reversed shape ranges).
+            return new AnimationCurve(keys.ToArray());
         }
 
         /// <summary>
@@ -612,6 +626,9 @@ namespace Samon.FacialExpressionEditor.Editor
         /// </summary>
         private static VirtualLayer BuildMouthCancelerLayer(CloneContext cloneContext, FaceControlPlan face, GameObject avatarRoot, bool writeDefaults, List<EditorCurveBinding> bindings = null, string activeParameter = null, string destinationPath = null)
         {
+            // Seconds, not normalized clip time. Fade both into the cancellation
+            // pose and back to the underlying expression when speaking stops.
+            const float fadeDuration = 0.1f;
             var layer = VirtualLayer.Create(cloneContext, LayerPrefix + "Mouth Morph Canceler" + (activeParameter == null ? "" : " " + activeParameter));
             var root = layer.StateMachine;
 
@@ -633,17 +650,17 @@ namespace Samon.FacialExpressionEditor.Editor
             var speaking = new List<AnimatorCondition> { Condition(FaceControlPlan.VisemeParameter, AnimatorConditionMode.NotEqual, 0) };
             if (activeParameter != null) speaking.Add(Condition(activeParameter, AnimatorConditionMode.If, 0));
             if (face.UsesMouthCancelParameter) speaking.Add(Condition(FaceControlPlan.MouthCancelParameter, AnimatorConditionMode.If, 0));
-            idle.Transitions = ImmutableList.Create(Transition(cancel, 0, speaking.ToArray()));
+            idle.Transitions = ImmutableList.Create(Transition(cancel, fadeDuration, speaking.ToArray()));
 
             var stops = new List<VirtualStateTransition>
             {
-                Transition(idle, 0, Condition(FaceControlPlan.VisemeParameter, AnimatorConditionMode.Equals, 0)),
+                Transition(idle, fadeDuration, Condition(FaceControlPlan.VisemeParameter, AnimatorConditionMode.Equals, 0)),
             };
             if (face.UsesMouthCancelParameter)
             {
-                stops.Add(Transition(idle, 0, Condition(FaceControlPlan.MouthCancelParameter, AnimatorConditionMode.IfNot, 0)));
+                stops.Add(Transition(idle, fadeDuration, Condition(FaceControlPlan.MouthCancelParameter, AnimatorConditionMode.IfNot, 0)));
             }
-            if (activeParameter != null) stops.Add(Transition(idle, 0, Condition(activeParameter, AnimatorConditionMode.IfNot, 0)));
+            if (activeParameter != null) stops.Add(Transition(idle, fadeDuration, Condition(activeParameter, AnimatorConditionMode.IfNot, 0)));
             cancel.Transitions = stops.ToImmutableList();
             return layer;
         }

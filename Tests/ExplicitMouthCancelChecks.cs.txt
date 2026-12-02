@@ -44,6 +44,9 @@ try {
    var suggested=(System.Collections.Generic.List<string>)Call("AvatarFaceDefaults","SuggestedReplacementLayers",d);
    Check(new[]{fx.layers[0].name,"Existing Voice mouth","Existing Viseme mouth","Original Blink","Second Blink"}.All(suggested.Contains),"Gesture, Voice, Viseme and multiple blink layers are checkbox suggestions ("+scenario+")");
    var set=ScriptableObject.CreateInstance<Samon.FacialExpressionEditor.ExpressionSet>();
+   // This test isolates layer selection and mouth cancellation. Do not depend
+   // on the source avatar having descriptor eyelids configured.
+   set.blinkSource=Samon.FacialExpressionEditor.BlinkSourceMode.Existing;set.blinkAnimation=clip;
    set.independentClips=true;set.motionRulesConfigured=true;set.menuIcons=false;set.faceMeshPaths.Add(path);
    set.explicitLayerSelection=true;set.importLayerNames.Add(fx.layers[0].name);
    if(selected)set.importLayerNames.Add("Existing Voice mouth");
@@ -80,6 +83,11 @@ try {
    Check((cancel!=null)==assigned,"Cancellation generation follows explicit clip assignment ("+scenario+")");
    if(assigned){
     var state=States(cancel.stateMachine).Single(s=>s.name=="Cancel Mouth");
+    var idleState=States(cancel.stateMachine).Single(s=>s.name=="Not Speaking");
+    var startTransition=idleState.transitions.Single(t=>t.destinationState==state);
+    Check(startTransition.hasFixedDuration&&Mathf.Approximately(startTransition.duration,.1f)&&!startTransition.hasExitTime,"Cancellation starts with a fixed 0.1-second fade without exit-time delay ("+scenario+")");
+    Check(state.transitions.Length>0&&state.transitions.All(t=>t.destinationState==idleState&&t.hasFixedDuration&&Mathf.Approximately(t.duration,.1f)&&!t.hasExitTime),"Every cancellation exit fades back in 0.1 seconds ("+scenario+")");
+    Check(startTransition.conditions.Any(c=>c.parameter=="Viseme"&&c.mode==UnityEditor.Animations.AnimatorConditionMode.NotEqual&&c.threshold==0)&&state.transitions.Any(t=>t.conditions.Any(c=>c.parameter=="Viseme"&&c.mode==UnityEditor.Animations.AnimatorConditionMode.Equals&&c.threshold==0)),"Speech detection remains Viseme-based ("+scenario+")");
     var curve=AnimationUtility.GetEditorCurve((AnimationClip)state.motion,binding);
     Check(curve!=null&&Mathf.Approximately(curve.Evaluate(0),23)&&Mathf.Approximately(curve.Evaluate(1),23),"Uses time-zero authored value rather than scene value or final key ("+scenario+")");
    }
