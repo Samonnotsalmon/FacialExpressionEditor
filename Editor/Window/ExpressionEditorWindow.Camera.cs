@@ -12,13 +12,13 @@ namespace Samon.FacialExpressionEditor.Editor
         private float _cameraHeight;
         private float _cameraZoom;
 
-        private void DrawSetupCamera(GameObject root, ref float height, ref float zoom)
+        private void DrawSetupCamera(GameObject root, ref float height, ref float zoom, bool inline = true)
         {
             if (root == null) return;
             EditorGUILayout.LabelField("プレビューのカメラ", EditorStyles.boldLabel);
             using (new EditorGUILayout.HorizontalScope())
             {
-                var rect = GUILayoutUtility.GetRect(160, 160, GUILayout.Width(160), GUILayout.Height(160));
+                var rect = inline ? GUILayoutUtility.GetRect(160, 160, GUILayout.Width(160), GUILayout.Height(160)) : Rect.zero;
                 using (new EditorGUILayout.VerticalScope())
                 {
                     height = EditorGUILayout.Slider("高さ（m）", height, -0.25f, 0.3f);
@@ -26,7 +26,7 @@ namespace Samon.FacialExpressionEditor.Editor
                     EditorGUILayout.LabelField("一覧・詳細・メニューアイコンで同じ構図を使います。", EditorStyles.wordWrappedMiniLabel);
                     if (GUILayout.Button("標準に戻す")) { height = 0.03f; zoom = 1f; }
                 }
-                if (Event.current.type != EventType.Repaint) return;
+                if (!inline || Event.current.type != EventType.Repaint) return;
                 if (_cameraPreview == null || _cameraPreview.Source != root) { DisposeCameraPreview(); _cameraPreview = new FacePreview(root); }
                 if (_cameraTexture == null || _cameraHeight != height || _cameraZoom != zoom)
                 {

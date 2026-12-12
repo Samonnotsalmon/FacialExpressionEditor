@@ -13,9 +13,10 @@ namespace Samon.FacialExpressionEditor.Editor
     internal partial class GenerateFxPass
     {
         private static void BuildManualEyeLook(VirtualAnimatorController fx, IEnumerable<VirtualAnimatorController> controllers,
-            CloneContext context, ExpressionSet set)
+            CloneContext context, ExpressionSet set, GameObject root, ObjectPathRemapper paths)
         {
             ManualEyeLook.Validate(set);
+            var eyeTargets = CreateEyeTargets(root, paths, set.eyeLookPoses[0]);
             EnsureParameter(fx, ManualEyeLook.Enabled, AnimatorControllerParameterType.Bool);
             EnsureParameter(fx, ManualEyeLook.X, AnimatorControllerParameterType.Float);
             EnsureParameter(fx, ManualEyeLook.Y, AnimatorControllerParameterType.Float);
@@ -60,7 +61,15 @@ namespace Samon.FacialExpressionEditor.Editor
                 foreach (var binding in AnimationUtility.GetCurveBindings(set.eyeLookPoses[0]))
                 {
                     var value = (AnimationUtility.GetEditorCurve(source, binding) ?? AnimationUtility.GetEditorCurve(set.eyeLookPoses[0], binding)).Evaluate(0);
-                    pose.SetFloatCurve(binding, AnimationCurve.Constant(0, 1, value));
+                    var output = binding;
+                    if (binding.type == typeof(Transform) && binding.propertyName.StartsWith("m_LocalRotation.") &&
+                        eyeTargets.TryGetValue(binding.path, out var target))
+                    {
+                        output.path = target.path;
+                        var rotation = ReadEyeRotation(source, set.eyeLookPoses[0], binding.path);
+                        value = (target.inverse * rotation)["xyzw".IndexOf(binding.propertyName.Last())];
+                    }
+                    pose.SetFloatCurve(output, AnimationCurve.Constant(0, 1, value));
                 }
                 return new VirtualBlendTree.VirtualChildMotion { Motion = pose, Position = ManualEyeLook.Positions[index], TimeScale = 1 };
             }).ToImmutableList();
@@ -87,6 +96,48 @@ namespace Samon.FacialExpressionEditor.Editor
                 Transition(tracked, 0, Condition(ManualEyeLook.Enabled, AnimatorConditionMode.IfNot, 0), Condition(ManualEyeLook.RequestedTracking, AnimatorConditionMode.If, 0)),
                 Transition(animated, 0, Condition(ManualEyeLook.Enabled, AnimatorConditionMode.IfNot, 0), Condition(ManualEyeLook.RequestedTracking, AnimatorConditionMode.IfNot, 0)));
             fx.Layers = fx.Layers.Append(layer).ToList();
+        }
+
+        // Humanoid animation owns the eye transforms. Drive the skinned vertices via
+        // a child rotation offset, leaving the original eyes available for tracking.
+        private static Dictionary<string, (string path, Quaternion inverse)> CreateEyeTargets(
+            GameObject root, ObjectPathRemapper paths, AnimationClip neutral)
+        {
+            var targets = new Dictionary<string, (string, Quaternion)>();
+            var animator = root.GetComponent<Animator>();
+            if (!animator || !animator.isHuman) return targets;
+            var bindings = AnimationUtility.GetCurveBindings(neutral);
+            foreach (var id in new[] { HumanBodyBones.LeftEye, HumanBodyBones.RightEye })
+            {
+                var eye = animator.GetBoneTransform(id);
+                if (!eye) continue;
+                var path = paths.GetVirtualPathForObject(eye);
+                if (!"xyzw".All(axis => bindings.Any(b => b.path == path && b.type == typeof(Transform) &&
+                    b.propertyName == "m_LocalRotation." + axis))) continue;
+                var proxy = new GameObject(GameObjectUtility.GetUniqueNameForSibling(eye, "FEE_EyeOffset")).transform;
+                proxy.SetParent(eye, false);
+                targets[path] = (paths.GetVirtualPathForObject(proxy), Quaternion.Inverse(ReadEyeRotation(neutral, neutral, path)));
+                foreach (var renderer in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                {
+                    var bones = renderer.bones;
+                    if (!bones.Contains(eye)) continue;
+                    for (var i = 0; i < bones.Length; i++)
+                        if (bones[i] == eye) bones[i] = proxy;
+                    renderer.bones = bones;
+                }
+            }
+            return targets;
+        }
+
+        private static Quaternion ReadEyeRotation(AnimationClip clip, AnimationClip neutral, string path)
+        {
+            var rotation = Quaternion.identity;
+            for (var i = 0; i < 4; i++)
+            {
+                var binding = EditorCurveBinding.FloatCurve(path, typeof(Transform), "m_LocalRotation." + "xyzw"[i]);
+                rotation[i] = (AnimationUtility.GetEditorCurve(clip, binding) ?? AnimationUtility.GetEditorCurve(neutral, binding)).Evaluate(0);
+            }
+            return rotation.normalized;
         }
     }
 }

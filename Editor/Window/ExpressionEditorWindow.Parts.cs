@@ -31,6 +31,11 @@ namespace Samon.FacialExpressionEditor.Editor
 
         private void DrawPartsTab(ExpressionSet set)
         {
+            if (GUILayout.Button(_partLibrary ? "素材一覧を閉じる" : "ライブラリからパーツを追加…"))
+            {
+                _partLibrary = !_partLibrary;
+                GUIUtility.ExitGUI();
+            }
             EditorGUILayout.HelpBox(
                 "ゲーム中にメニューから表情へ重ねて出すパーツです（汗・涙・頬染めなど）。「＋ 新しいパーツ」で作るか、クリップをドロップして追加します。\n" +
                 "パーツを見出しへドラッグすると移動、パーツの上なら直前へ挿入します。見出し同士のドラッグで分類順を変更できます。", MessageType.None);

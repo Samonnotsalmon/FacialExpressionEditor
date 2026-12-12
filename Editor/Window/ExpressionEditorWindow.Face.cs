@@ -8,46 +8,24 @@ using VRC.SDK3.Avatars.Components;
 namespace Samon.FacialExpressionEditor.Editor
 {
     /// <summary>
-    /// 「まばたき・口」タブ。まばたきと利用者が指定した口キャンセル、および
+    /// まばたきと利用者が指定した口キャンセル、および
     /// 表情ごとのまばたき・視線・リップシンク・口モーフキャンセラーの一覧。
     /// </summary>
     internal partial class ExpressionEditorWindow
     {
         private const float FlagColumnWidth = 64f;
 
-        [SerializeField] private bool _showBlinkSettings;
-        [SerializeField] private bool _showMouthSettings;
-
         private List<BlinkShape> BlinkShapesInUse(ExpressionSet set) => set.blinkPose != null ? BlinkPoseUtility.Shapes(set.blinkPose, AvatarRoot, set) : set.customBlink ? set.blinkShapes : AvatarFaceDefaults.DescriptorBlinkShapes(Descriptor);
         private List<BlendShapeRef> MouthMorphsInUse(ExpressionSet set) => FaceControlPlan.ResolveMouthShapes(set, AvatarRoot)
             .Select(b => new BlendShapeRef { path = b.path, blendShape = b.propertyName.Substring(11) }).ToList();
 
-        private void DrawFaceTab(ExpressionSet set)
-        {
-            var missingBlink = FaceControlPlan.BlinkSetupWarning(set, AvatarRoot) != null;
-            if (missingBlink)
-            {
-                EditorGUILayout.LabelField("まばたきの設定（設定が必要です）", EditorStyles.boldLabel);
-                DrawBlinkSettings(set);
-                EditorGUILayout.Space(12);
-            }
-            DrawExpressionFlags(set);
-            EditorGUILayout.Space(12);
-            EditorGUILayout.LabelField("共通の動作設定", EditorStyles.boldLabel);
-            if (!missingBlink)
-            {
-                _showBlinkSettings = EditorGUILayout.Foldout(_showBlinkSettings, "まばたきの設定", true);
-                if (_showBlinkSettings) DrawBlinkSettings(set);
-            }
-            _showMouthSettings = EditorGUILayout.Foldout(_showMouthSettings, "口キャンセルの設定", true);
-            if (_showMouthSettings) DrawMouthCanceler(set);
-            DrawManualEyeLook(set);
-        }
-
         private void DrawBlinkSettings(ExpressionSet set)
         {
-            if (Event.current.type == EventType.Layout && set.blinkSource == BlinkSourceMode.Existing && set.blinkAnimation == null)
-                Modify(set, "未指定の瞬き設定を更新", () => set.blinkSource = BlinkSourceMode.Generated);
+            var issue = FaceControlPlan.BlinkSetupWarning(set, AvatarRoot);
+            if (issue != null) EditorGUILayout.HelpBox(issue, MessageType.Error);
+            else if (!set.UsesExistingBlink) EditorGUILayout.LabelField("目閉じ設定を使用中。クリップの指定は任意です。");
+            if (set.UsesExistingBlink && !set.blinkAnimation && GUILayout.Button("目閉じ設定に切り替える"))
+                Modify(set, "目閉じ設定を使用", () => set.blinkSource = BlinkSourceMode.Generated);
             var current = set.UsesExistingBlink ? set.blinkAnimation : null;
             var animation = (AnimationClip)EditorGUILayout.ObjectField("アニメーションクリップ", current, typeof(AnimationClip), false);
             if (animation != current)
@@ -59,12 +37,13 @@ namespace Samon.FacialExpressionEditor.Editor
             if (animation != null)
             {
                 EditorGUILayout.LabelField("指定したアニメーションをそのまま使います。", EditorStyles.wordWrappedMiniLabel);
-                if (GUILayout.Button("この瞬きをプレビュー")) Select(SelectionKind.Clip, null, animation);
+                if (GUILayout.Button("この瞬きをプレビュー")) RestartTaskPreview();
                 return;
             }
+            if (issue == null && GUILayout.Button("瞬きを再生")) RestartTaskPreview();
             if (set.blinkPose == null)
             {
-                EditorGUILayout.LabelField("クリップ未指定。既存クリップを指定するか、新規作成してください。", EditorStyles.wordWrappedMiniLabel);
+                if (issue != null) EditorGUILayout.LabelField("既存クリップを指定するか、新規作成してください。", EditorStyles.wordWrappedMiniLabel);
                 if (GUILayout.Button("専用の瞬きを新規作成"))
                 {
                     BlinkPoseUtility.Editable(set, AvatarRoot);
@@ -102,6 +81,28 @@ namespace Samon.FacialExpressionEditor.Editor
             }
 
             var assigned = ExpressionSetUtility.AssignedExpressions(set);
+            if (assigned.Count > 0)
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.Label("列を一括変更", EditorStyles.miniLabel);
+                GUILayout.FlexibleSpace();
+                for (var col = 0; col < 4; col++)
+                {
+                    var column = col;
+                    var targets = assigned.Where(x => column != 3 || (x.enableLipSync && hasCanceler)).ToList();
+                    using (new EditorGUI.DisabledScope(targets.Count == 0))
+                    {
+                        var all = targets.Count > 0 && targets.All(x => GetExpressionFlag(x, column));
+                        if (GUILayout.Button(all ? "全OFF" : "全ON", EditorStyles.miniButton, GUILayout.Width(FlagColumnWidth)))
+                        {
+                            Modify(set, "使用表情の動作を一括変更", () =>
+                            {
+                                foreach (var item in targets) ApplyFlag(item, column, !all);
+                            });
+                        }
+                    }
+                }
+            }
             if (assigned.Count == 0) EditorGUILayout.HelpBox("ジェスチャーまたは固定メニューに表情を割り当てると、ここに表示されます。", MessageType.Info);
             foreach (var expression in assigned)
             {
@@ -168,16 +169,18 @@ namespace Samon.FacialExpressionEditor.Editor
         private void SetExpressionFlag(ExpressionSet set, Expression expression, int column, bool value)
         {
             if (GetExpressionFlag(expression, column) == value) return;
-            Modify(set, "表情の間の動きを変更", () =>
+            Modify(set, "表情の間の動きを変更", () => ApplyFlag(expression, column, value));
+        }
+
+        private static void ApplyFlag(Expression expression, int column, bool value)
+        {
+            switch (column)
             {
-                switch (column)
-                {
-                    case 0: expression.enableBlink = value; break;
-                    case 1: expression.enableEyeTracking = value; break;
-                    case 2: expression.enableLipSync = value; break;
-                    case 3: expression.mouthMorphCancel = value; break;
-                }
-            });
+                case 0: expression.enableBlink = value; break;
+                case 1: expression.enableEyeTracking = value; break;
+                case 2: expression.enableLipSync = value; break;
+                case 3: expression.mouthMorphCancel = value; break;
+            }
         }
 
         private static bool FlagDragCrossesCell(Rect cell, Vector2 from, Vector2 to) =>
@@ -249,6 +252,7 @@ namespace Samon.FacialExpressionEditor.Editor
                             clip = ExpressionSetUtility.MakeMouthCancelEditable(set);
                             MouthCancelEditing.SetValue(clip, binding, next);
                             AssetDatabase.SaveAssetIfDirty(clip);
+                            InvalidateDetailPreview();
                         }
                         if (GUILayout.Button("−", GUILayout.Width(25)))
                         {
@@ -276,12 +280,11 @@ namespace Samon.FacialExpressionEditor.Editor
 
         private void DrawMouthCanceler(ExpressionSet set)
         {
-            EditorGUILayout.LabelField("既存の口キャンセルを置き換える場合は、「アバター設定」で元FXレイヤーをチェックしてください。", EditorStyles.wordWrappedMiniLabel);
+            EditorGUILayout.LabelField("既存の口キャンセルを置き換える場合は、「基本設定・元FX」で元FXレイヤーをチェックしてください。", EditorStyles.wordWrappedMiniLabel);
             if (GUILayout.Button("置き換える元FXレイヤーを選ぶ"))
             {
-                _tab = Tab.Setup;
                 _showReplacementLayers = true;
-                _centerScroll = Vector2.zero;
+                Navigate(Tab.Setup);
             }
             var manual = (AnimationClip)EditorGUILayout.ObjectField(
                 new GUIContent("クリップ", "指定クリップの0秒時点のシェイプキー値を使います。編集時は専用コピーを作成します。"),

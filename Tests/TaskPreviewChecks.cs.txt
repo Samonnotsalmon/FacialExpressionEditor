@@ -1,0 +1,97 @@
+// Run on a temporary clone of Erion with the editor open.
+var source=McpSnippet.Find("/Erion");
+var original=source.GetComponentInChildren<Samon.FacialExpressionEditor.FacialExpressionAvatar>(true);
+var snapshot=EditorJsonUtility.ToJson(original.expressionSet);
+var asm=typeof(Samon.FacialExpressionEditor.Editor.FxImporter).Assembly;
+var wt=asm.GetType("Samon.FacialExpressionEditor.Editor.ExpressionEditorWindow");
+var f=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+var w=(EditorWindow)ScriptableObject.CreateInstance(wt);
+var clone=UnityEngine.Object.Instantiate(source);
+var dir="Assets/__FEEPreview_"+Guid.NewGuid().ToString("N");
+AssetDatabase.CreateFolder("Assets",dir.Substring(7));
+var results=new System.Collections.Generic.List<string>();
+void Check(bool ok,string msg){if(!ok)throw new Exception(msg);results.Add(msg);}
+object Get(string key)=>wt.GetField(key,f).GetValue(w);
+void Put(string key,object val)=>wt.GetField(key,f).SetValue(w,val);
+AnimationClip[] poses=null;
+var manual=new AnimationClip();
+try{
+ var a=clone.GetComponentInChildren<Samon.FacialExpressionEditor.FacialExpressionAvatar>(true);
+ var set=UnityEngine.Object.Instantiate(a.expressionSet);
+ set.usesSettingsFolder=false;
+ AssetDatabase.CreateAsset(set,dir+"/Set.asset");
+ a.expressionSet=set;
+ var d=clone.GetComponent<VRC.SDK3.Avatars.Components.VRCAvatarDescriptor>();
+ poses=(AnimationClip[])asm.GetType("Samon.FacialExpressionEditor.Editor.EyeLookPoseUtility").GetMethod("BuildPoses").Invoke(null,new object[]{d});
+ set.eyeLookSetupMode=Samon.FacialExpressionEditor.EyeLookSetupMode.GenerateFromDescriptor;
+ set.eyeLookPoses=poses;set.manualEyeLook=true;
+ Put("_avatar",a);Put("_hideDetail",false);
+ w.titleContent=new GUIContent("FEE Preview Checks");w.ShowUtility();
+ var host=typeof(EditorWindow).GetField("m_Parent",f).GetValue(w);
+ var repaint=host.GetType().GetMethod("RepaintImmediately",f|System.Reflection.BindingFlags.Public);
+ void Draw(string page){
+  Put("_tab",Enum.Parse(wt.GetField("_tab",f).FieldType,page));
+  repaint.Invoke(host,null);
+ }
+ bool Visible()=>((Rect)wt.GetProperty("PreviewRect",f|System.Reflection.BindingFlags.Public).GetValue(w)).width>0;
+ foreach(int width in new[]{980,1320}){
+  w.position=new Rect(40,80,width,600);
+  foreach(var page in new[]{"Menu","Parts","Face","Home","Mmd","Setup","Eyes","Blink","Mouth","AfkContacts","Afk","Lip"}){
+   Draw(page);
+   var show=!new[]{"Home","Mmd","AfkContacts","Afk","Lip"}.Contains(page);
+   Check(Visible()==show,page+" "+width+" visible="+show);
+  }
+ }
+ var hashes=new System.Collections.Generic.List<string>();
+ var eyes=d.customEyeLookSettings;
+ var rotations=new[]{eyes.eyesLookingStraight,eyes.eyesLookingUp,eyes.eyesLookingDown,eyes.eyesLookingLeft,eyes.eyesLookingRight};
+ var path=AnimationUtility.CalculateTransformPath(eyes.leftEye,clone.transform);
+ var baseRotation=eyes.leftEye.localRotation;
+ Draw("Eyes");
+ var preview=Get("_preview");
+ var renderRoot=(GameObject)preview.GetType().GetField("_clone",f).GetValue(preview);
+ for(int i=0;i<5;i++){
+  Put("_eyeDirection",i);Draw("Eyes");
+  var tex=(Texture2D)Get("_detailTexture");
+  hashes.Add(Hash128.Compute(tex.GetRawTextureData()).ToString());
+  Check(Quaternion.Angle(renderRoot.transform.Find(path).localRotation,rotations[i].left)<0.1f,"Rotation "+i);
+ }
+ Check(hashes.Distinct().Count()==5,"Five distinct previews");
+ set.eyeLookSetupMode=Samon.FacialExpressionEditor.EyeLookSetupMode.AssignClips;
+ set.eyeLookPoses=poses.ToArray();
+ var binding=EditorCurveBinding.FloatCurve("Face",typeof(SkinnedMeshRenderer),"blendShape.まばたき");
+ AnimationUtility.SetEditorCurve(manual,binding,AnimationCurve.Linear(0,27,1,100));
+ AnimationUtility.SetEditorCurve(poses[0],binding,AnimationCurve.Constant(0,1,0));
+ set.eyeLookPoses[1]=manual;
+ Put("_eyeDirection",1);Draw("Eyes");
+ var face=renderRoot.transform.Find("Face").GetComponent<SkinnedMeshRenderer>();
+ Check(Mathf.Abs(face.GetBlendShapeWeight(face.sharedMesh.GetBlendShapeIndex("まばたき"))-27)<0.01f,"Manual clip first frame");
+ Check(Quaternion.Angle(renderRoot.transform.Find(path).localRotation,rotations[0].left)<0.1f,"Fallback to front for missing channels");
+ set.manualEyeLook=false;Draw("Eyes");Check(!Visible(),"Disabled eye controls");
+ Draw("Setup");
+ Check(Quaternion.Angle(renderRoot.transform.Find(path).localRotation,baseRotation)<0.1f,"Eye pose restored");
+ Put("_hideDetail",true);Draw("Menu");Check(!Visible(),"Fold detail");
+ Put("_hideDetail",false);Draw("Menu");Check(Visible(),"Restore detail");
+ Put("_showOriginalFaceLayers",true);
+ Put("_selectionKind",Enum.Parse(wt.GetField("_selectionKind",f).FieldType,"OriginalClip"));
+ Put("_selectedId","Example");Put("_selectedClip",set.blinkAnimation);Draw("Setup");
+ Check(!((bool)wt.GetProperty("IsTaskPreview",f).GetValue(w)),"Source FX selection");
+ Put("_showOriginalFaceLayers",false);Draw("Setup");
+ Check((bool)wt.GetProperty("IsTaskPreview",f).GetValue(w),"Base face after closing FX");
+ Draw("Mouth");Put("_applyCancel",false);Draw("Mouth");Check(Visible(),"Mouth comparison");
+ var target=new Samon.FacialExpressionEditor.LipSyncTarget{mesh=d.VisemeSkinnedMesh,visemes=d.VisemeBlendShapes};
+ a.lipSyncProfile=null;a.lipSyncSwitch=new Samon.FacialExpressionEditor.LipSyncSwitchSettings{enabled=true};
+ a.lipSyncSwitch.targets.Add(target);
+ Put("_lipTarget",target);Draw("Lip");Draw("Lip");Check(Visible(),"Viseme preview");
+ var rule=new Samon.FacialExpressionEditor.MotionIntegrationRule{name="Preview",enabled=false};
+ rule.sourceClips.Add(set.blinkAnimation);set.motionRules.Add(rule);
+ Put("_motionPreview",set.blinkAnimation);Draw("AfkContacts");Check(Visible(),"Motion clip");
+ rule.conditions=new System.Collections.Generic.List<Samon.FacialExpressionEditor.MotionCondition>{new Samon.FacialExpressionEditor.MotionCondition{parameter="AFK"}};
+ Put("_motionPreview",set.blinkAnimation);Draw("Afk");Check(Visible(),"AFK clip");
+ set.blinkSource=Samon.FacialExpressionEditor.BlinkSourceMode.Generated;set.blinkPose=null;set.customBlink=true;
+ set.blinkShapes=new System.Collections.Generic.List<Samon.FacialExpressionEditor.BlinkShape>{new Samon.FacialExpressionEditor.BlinkShape{path="Face",blendShape="まばたき",closedValue=100}};
+ Draw("Blink");Check(Visible()&&(bool)Get("_detailTimeVarying"),"Generated blink");
+ set.blinkShapes.Clear();Draw("Blink");Check(!Visible(),"Missing blink");
+ Check(snapshot==EditorJsonUtility.ToJson(original.expressionSet),"Original unchanged");
+ return new{passed=results.Count,images=hashes.Distinct().Count()};
+}finally{w.Close();UnityEngine.Object.DestroyImmediate(manual);UnityEngine.Object.DestroyImmediate(clone);AssetDatabase.DeleteAsset(dir);if(poses!=null)foreach(var p in poses)UnityEngine.Object.DestroyImmediate(p);}

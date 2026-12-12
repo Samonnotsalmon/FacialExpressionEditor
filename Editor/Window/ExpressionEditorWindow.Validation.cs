@@ -2,29 +2,86 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
+using UnityEditor;
+using VRC.SDK3.Avatars.Components;
 
 namespace Samon.FacialExpressionEditor.Editor
 {
     internal partial class ExpressionEditorWindow
     {
-        private List<string> _motionSetupWarnings = new List<string>();
-        private List<string> _legacyReactionWarnings = new List<string>();
-        private string _menuSetupWarning;
-        private string _writeDefaultsWarning;
+        private readonly SetupReport _report = new SetupReport();
+        private List<(Tab tab, string message)> _issues => _report.Issues;
+        private List<string> _legacyReactionWarnings => _report.LegacyWarnings;
+        private string _writeDefaultsWarning => _report.WriteDefaultsWarning;
+        private bool PlacedInScene => IsPlaced(_avatar);
 
-        private void DrawBuildSetupWarnings(ExpressionSet set)
+        internal static bool IsPlaced(FacialExpressionAvatar avatar) =>
+            AvatarSetup.IsInScene(avatar) && !UnityEditor.SceneManagement.EditorSceneManager.IsPreviewSceneObject(avatar.gameObject) &&
+            avatar.GetComponentInParent<VRCAvatarDescriptor>(true) &&
+            UnityEditor.SceneManagement.PrefabStageUtility.GetPrefabStage(avatar.gameObject) == null;
+
+        internal sealed class SetupReport
         {
-            if (Event.current.type == EventType.Layout)
+            internal readonly List<(Tab tab, string message)> Issues = new List<(Tab, string)>();
+            internal void CheckRequiredSettings(FacialExpressionAvatar avatar, ExpressionSet set)
             {
-                _motionSetupWarnings = FaceControlPlan.MotionSetupWarnings(set, Descriptor);
-                _menuSetupWarning = null;
+                var root = AvatarSetup.AvatarRootOf(avatar);
+                var descriptor = root.GetComponent<VRCAvatarDescriptor>();
+                Issues.Clear();
+                var blink = FaceControlPlan.BlinkSetupWarning(set, root);
+                if (blink != null) Issues.Add((Tab.Blink, blink));
+                if (set.mmdConvertFaceToBody)
+                {
+                    var issue = MmdFaceBody.Validate(root.transform, set.mmdFacePath, out _);
+                    if (issue != null) Issues.Add((Tab.Mmd, issue));
+                }
+                if (set.manualEyeLook)
+                {
+                    try { ManualEyeLook.Validate(set); }
+                    catch (InvalidOperationException e) { Issues.Add((Tab.Eyes, e.Message)); }
+                }
+                if (descriptor)
+                {
+                    try
+                    {
+                        var config = LipSyncProfileUtility.Resolve(avatar);
+                        if (config?.enabled == true)
+                        {
+                            var owners = IsPlaced(avatar) ? root.GetComponentsInChildren<FacialExpressionAvatar>(true)
+                                .Where(a => LipSyncProfileUtility.Resolve(a)?.enabled == true).ToArray() : new[] { avatar };
+                            LipSyncSwitchPass.ValidateOwners(root, owners);
+                            var draft = LipSyncProfileUtility.Copy(config);
+                            LipSyncProfileUtility.ValidateReferences(avatar, draft);
+                            LipSyncSetup.Upgrade(draft, descriptor);
+                            LipSyncSwitchPass.ValidateConfiguration(draft, descriptor);
+                        }
+                    }
+                    catch (InvalidOperationException e) { Issues.Add((Tab.Lip, e.Message)); }
+                }
+                var rules = MotionIntegration.Rules(set, descriptor);
+                foreach (var error in FaceControlPlan.MotionSetupWarnings(set, descriptor).Distinct())
+                    Issues.Add((rules.Any(r => IsAfkRule(r) && error.StartsWith(r.name + "：")) ? Tab.Afk : Tab.AfkContacts, error));
+            }
+            internal readonly List<string> LegacyWarnings = new List<string>();
+            internal int AssignedCount;
+            internal string WriteDefaultsWarning;
+
+            internal void Evaluate(FacialExpressionAvatar avatar)
+            {
+                var set = avatar.expressionSet;
+                var descriptor = AvatarSetup.AvatarRootOf(avatar).GetComponent<VRCAvatarDescriptor>();
+                CheckRequiredSettings(avatar, set);
                 // BuildPlan normalizes gesture arrays. Validate a copy so drawing does not modify user data.
                 var copy = Instantiate(set);
-                try { BuildPlan.Create(copy); }
-                catch (InvalidOperationException e) { _menuSetupWarning = e.Message; }
+                try
+                {
+                    AssignedCount = ExpressionSetUtility.AssignedExpressions(copy).Count;
+                    BuildPlan.Create(copy);
+                }
+                catch (InvalidOperationException e) { Issues.Add((Tab.Menu, e.Message)); }
                 finally { DestroyImmediate(copy); }
-                _legacyReactionWarnings.Clear();
-                var fx = FxImporter.GetFx(Descriptor);
+                LegacyWarnings.Clear();
+                var fx = FxImporter.GetFx(descriptor);
                 var sourceLayers = fx != null ? fx.layers : new UnityEditor.Animations.AnimatorControllerLayer[0];
                 foreach (var group in set.reactionClips.GroupBy(c => c.layerName))
                 {
@@ -32,50 +89,52 @@ namespace Samon.FacialExpressionEditor.Editor
                         set.originalLayerSettings.Any(s => s.layerName == group.Key && s.mode == OriginalLayerMode.Disable)) continue;
                     var layers = sourceLayers.Where(l => l.name == group.Key).ToList();
                     if (layers.Count != 1)
-                    { _legacyReactionWarnings.Add("以前の反応設定の元レイヤーが見つからないか、同名で重複しています：" + group.Key); continue; }
+                    { LegacyWarnings.Add("以前の反応設定の元レイヤーが見つからないか、同名で重複しています：" + group.Key); continue; }
                     if (layers[0].syncedLayerIndex >= 0 || sourceLayers.Any(l => l != layers[0] && l.stateMachine == layers[0].stateMachine))
-                        _legacyReactionWarnings.Add("以前の反応設定が同期・共有ステートマシンを参照しています：" + group.Key);
+                        LegacyWarnings.Add("以前の反応設定が同期・共有ステートマシンを参照しています：" + group.Key);
                     var clips = FxImporter.AllStates(layers[0].stateMachine).SelectMany(s => ReactionImporter.Clips(s.motion)).ToList();
                     foreach (var mapping in group)
                     {
                         if (set.FindExpression(mapping.expressionId)?.clip == null)
-                            _legacyReactionWarnings.Add("以前の反応設定の差し替えクリップが未指定・参照切れです：" + group.Key);
+                            LegacyWarnings.Add("以前の反応設定の差し替えクリップが未指定・参照切れです：" + group.Key);
                         if (mapping.source == null || !clips.Contains(mapping.source))
-                            _legacyReactionWarnings.Add("以前の反応設定の元クリップが見つかりません：" + group.Key);
+                            LegacyWarnings.Add("以前の反応設定の元クリップが見つかりません：" + group.Key);
                     }
                 }
-                _writeDefaultsWarning = null;
+                WriteDefaultsWarning = null;
                 if (!set.mmdStopEntireFx && !set.mmdUnifyFxWriteDefaults && fx != null)
                 {
                     var removed = new HashSet<string>(set.originalGestureLayers.Concat(set.originalPartLayers)
                         .Concat(set.originalLayerSettings.Where(s => s.mode == OriginalLayerMode.Disable).Select(s => s.layerName)));
                     var off = fx.layers.Where(l => !removed.Contains(l.name)).SelectMany(l => FxImporter.AllStates(l.stateMachine)
                         .Where(s => !s.writeDefaultValues).Select(s => l.name + " / " + s.name)).Take(3).ToList();
-                    if (off.Count > 0) _writeDefaultsWarning = "Write Defaultsの一括ONは無効です。次の元FXはWD OFFを保持してビルドします。MMD中に表情の値が残る場合は、この設定を確認してください。\n" + string.Join("\n", off);
+                    if (off.Count > 0) WriteDefaultsWarning = "Write Defaultsの一括ONは無効です。次の元FXはWD OFFを保持してビルドします。MMD中に表情の値が残る場合は、この設定を確認してください。\n" + string.Join("\n", off);
                 }
+                foreach (var warning in LegacyWarnings.Distinct()) Issues.Add((Tab.Home, warning));
             }
-            if (_motionSetupWarnings.Count > 0)
+        }
+
+        private void DrawBuildSetupWarnings(ExpressionSet set)
+        {
+            if (Event.current.type == EventType.Layout) _report.Evaluate(_avatar);
+
+            using (new EditorGUILayout.HorizontalScope(EditorStyles.helpBox))
             {
-                UnityEditor.EditorGUILayout.HelpBox("モーション連携に未設定・不整合があります。このままではビルドできません。\n" + string.Join("\n", _motionSetupWarnings.Distinct()), UnityEditor.MessageType.Warning);
-                if (_tab != Tab.AfkContacts && GUILayout.Button("モーション連携を開く", GUILayout.Width(190)))
-                { _tab = Tab.AfkContacts; _centerScroll = Vector2.zero; }
-            }
-            if (_writeDefaultsWarning != null)
-            {
-                UnityEditor.EditorGUILayout.HelpBox(_writeDefaultsWarning, UnityEditor.MessageType.Warning);
-                if (_tab != Tab.AfkContacts && GUILayout.Button("MMDの設定を開く", GUILayout.Width(190)))
-                { _tab = Tab.AfkContacts; _centerScroll = Vector2.zero; }
-            }
-            if (_menuSetupWarning != null)
-            {
-                UnityEditor.EditorGUILayout.HelpBox(_menuSetupWarning, UnityEditor.MessageType.Warning);
-                if (_tab != Tab.Menu && GUILayout.Button("メニュー・ジェスチャーを開く", GUILayout.Width(220)))
-                { _tab = Tab.Menu; _centerScroll = Vector2.zero; }
-            }
-            if (_legacyReactionWarnings.Count > 0)
-            {
-                UnityEditor.EditorGUILayout.HelpBox(string.Join("\n", _legacyReactionWarnings.Distinct()) + "\n反応タブは現在非表示です。設定データの以前の差し替え設定を確認してください。", UnityEditor.MessageType.Warning);
-                if (GUILayout.Button("設定データを選択", GUILayout.Width(190))) UnityEditor.Selection.activeObject = set;
+                if (_issues.Count > 0)
+                {
+                    var first = _issues[0];
+                    GUILayout.Label($"必須 {_issues.Count} 件  ·  ビルド中断のため他の設定も反映されません", EditorStyles.boldLabel);
+                    if (GUILayout.Button(TabLabels[(int)first.tab] + " を確認", GUILayout.Width(150))) Navigate(first.tab);
+                }
+                else if (!PlacedInScene) GUILayout.Label("シーンのアバターへの配置を確認してください");
+                else GUILayout.Label("✓ FEEの必須設定を確認済み");
+                GUILayout.FlexibleSpace();
+                if (_canPreview && GUILayout.Button(ShowDetail ? "右欄を閉じる" : "右欄を開く", GUILayout.Width(104)))
+                {
+                    _hideDetail = !_hideDetail;
+                    GUIUtility.ExitGUI();
+                }
+                if (GUILayout.Button(_writeDefaultsWarning == null ? "ホーム" : "ホーム（注意あり）", GUILayout.Width(132))) Navigate(Tab.Home);
             }
         }
     }

@@ -1,0 +1,4 @@
+return McpSnippet.All<Samon.FacialExpressionEditor.FacialExpressionAvatar>(true).Where(f=>!EditorSceneManager.IsPreviewSceneObject(f)).Select(f=> {
+ var root=f.GetComponentInParent<VRC.SDK3.Avatars.Components.VRCAvatarDescriptor>();var v=f.faceVariant;
+ return new {path=McpSnippet.PathOf(f.gameObject),variant=v?AssetDatabase.GetAssetPath(v):null,captured=v&&v.useCapturedValues,snapshot=v&&v.hasSourceFaceSnapshot, differences=root&&v?Samon.FacialExpressionEditor.Editor.FaceVariantUtility.CaptureSourceFace(f.expressionSet,root.gameObject).Select(k=>new {key=k.Key,scene=k.variantValue,saved=v.sourceFaceSnapshot.FirstOrDefault(x=>x.Key==k.Key)?.variantValue}).Where(k=>k.saved!=k.scene).Take(25).ToArray():null};
+}).ToArray();

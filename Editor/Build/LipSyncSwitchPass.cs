@@ -22,7 +22,10 @@ namespace Samon.FacialExpressionEditor.Editor
   internal static void CheckDuplicate(GameObject root)
   {
    LipSyncProfileUtility.PrepareBuild(root);
-   var owners=root.GetComponentsInChildren<FacialExpressionAvatar>(true).Where(a=>a.lipSyncSwitch?.enabled==true).ToArray();
+   ValidateOwners(root, root.GetComponentsInChildren<FacialExpressionAvatar>(true).Where(a=>a.lipSyncSwitch?.enabled==true).ToArray());
+  }
+  internal static void ValidateOwners(GameObject root, FacialExpressionAvatar[] owners)
+  {
    if(owners.Length>1)throw new InvalidOperationException("リップシンク対象設定は1アバターにつき1個にしてください。");
    if(owners.Length==1&&root.GetComponentsInChildren<MonoBehaviour>(true).Any(b=>b&&b.enabled&&b.GetType().FullName=="NotSalmon.LipSyncSwitch.LipSyncSwitch"))throw new InvalidOperationException("単体版LipSyncSwitchを無効化または削除してください。");
   }
@@ -43,28 +46,10 @@ namespace Samon.FacialExpressionEditor.Editor
    if(!owner.expressionSet)throw new InvalidOperationException("表情データを指定してください。");
    var d=root.GetComponent<VRCAvatarDescriptor>();LipSyncSetup.Upgrade(c,d);
    var targets=c.targets;
-   if(targets.Count<1||targets.Count>16)throw new InvalidOperationException("リップシンク対象は1～16個登録してください。");
-   if(c.defaultSelection<1||c.defaultSelection>targets.Count+1+c.patterns.Count)throw new InvalidOperationException("初期モードを選び直してください。");
-   if(targets.Count+1+c.patterns.Count>255)throw new InvalidOperationException("発話パターンが多すぎます（モード値の上限255）。");
-   if(c.patterns.Any(p=>p==null||string.IsNullOrWhiteSpace(p.label)||p.targets==null||p.targets.Any(i=>i<0||i>=targets.Count)))throw new InvalidOperationException("発話パターンの名前と対象を確認してください。");
-   var modeNames=new[]{"All"}.Concat(targets.Select(t=>t?.label)).Concat(c.patterns.Select(p=>p.label)).ToArray();
-   if(modeNames.Distinct().Count()!=modeNames.Length)throw new InvalidOperationException("対象名・パターン名はAllを含め重複しない名前にしてください。");
-   if(string.IsNullOrWhiteSpace(c.menuName))throw new InvalidOperationException("メニュー名を入力してください。");
-   if(targets.Any(t=>t==null||!t.mesh||!t.mesh.sharedMesh||string.IsNullOrWhiteSpace(t.label)))throw new InvalidOperationException("各対象に名前と顔メッシュを指定してください。");
-   if(targets.Select(t=>t.mesh).Distinct().Count()!=targets.Count)throw new InvalidOperationException("同じ顔メッシュを重複登録できません。");
-   if(targets.Select(t=>t.label).Distinct().Count()!=targets.Count)throw new InvalidOperationException("対象名を区別できる名前にしてください。");
-   foreach(var t in targets)
-   {
-    if(!t.mesh.transform.IsChildOf(root.transform))throw new InvalidOperationException(t.label+": メッシュをアバター内に指定してください。");
-    Validate(t.mesh,LipSyncSetup.ResolveNames(t.visemes,t.mesh),t.label);
-
-   }
-   var meshes=(d.faceTrackingMeshes??new List<SkinnedMeshRenderer>()).Where(r=>r).Concat(targets.Select(t=>t.mesh)).Distinct().ToList();
-   if(meshes.Count>16)throw new InvalidOperationException("Face Tracking Meshes合計16個を超えます。");
+   var meshes=ValidateConfiguration(c,d);
    var sets=new List<VRCAvatarDescriptor.FaceTrackingBlendshapesSet>();
    foreach(var old in d.faceTrackingBlendshapesSetList??new List<VRCAvatarDescriptor.FaceTrackingBlendshapesSet>())
    {
-    if(old.setName.StartsWith("NSL_LSS_"))throw new InvalidOperationException("生成済みの設定が重複しています。");
     var copy=JsonUtility.FromJson<VRCAvatarDescriptor.FaceTrackingBlendshapesSet>(JsonUtility.ToJson(old));copy.visemeBlendshapeNames=new string[15];copy.visemeBlendshapeMultipliers=new float[15];sets.Add(copy);
    }
    var holder=new GameObject("Expression Lip Sync (generated)");holder.transform.SetParent(root.transform,false);
@@ -109,6 +94,32 @@ namespace Samon.FacialExpressionEditor.Editor
    var top=Sub(c.menuName,Menu(c.menuName,sub.ToArray()));top.icon=c.menuIcon;holder.AddComponent<ModularAvatarMenuInstaller>().menuToAppend=Menu("Lip Sync",top);
    // Capture source clip paths before MA Bone Proxy moves target renderers.
    FaceControlPlan.Get(context, owner.expressionSet, BuildPlan.Create(owner.expressionSet));
+  }
+  internal static List<SkinnedMeshRenderer> ValidateConfiguration(LipSyncSwitchSettings c,VRCAvatarDescriptor d)
+  {
+   var root=d.gameObject;
+   var targets=c.targets;
+   if(targets.Count<1||targets.Count>16)throw new InvalidOperationException("リップシンク対象は1～16個登録してください。");
+   if(c.defaultSelection<1||c.defaultSelection>targets.Count+1+c.patterns.Count)throw new InvalidOperationException("初期モードを選び直してください。");
+   if(targets.Count+1+c.patterns.Count>255)throw new InvalidOperationException("発話パターンが多すぎます（モード値の上限255）。");
+   if(c.patterns.Any(p=>p==null||string.IsNullOrWhiteSpace(p.label)||p.targets==null||p.targets.Any(i=>i<0||i>=targets.Count)))throw new InvalidOperationException("発話パターンの名前と対象を確認してください。");
+   var modeNames=new[]{"All"}.Concat(targets.Select(t=>t?.label)).Concat(c.patterns.Select(p=>p.label)).ToArray();
+   if(modeNames.Distinct().Count()!=modeNames.Length)throw new InvalidOperationException("対象名・パターン名はAllを含め重複しない名前にしてください。");
+   if(string.IsNullOrWhiteSpace(c.menuName))throw new InvalidOperationException("メニュー名を入力してください。");
+   if(targets.Any(t=>t==null||!t.mesh||!t.mesh.sharedMesh||string.IsNullOrWhiteSpace(t.label)))throw new InvalidOperationException("各対象に名前と顔メッシュを指定してください。");
+   if(targets.Select(t=>t.mesh).Distinct().Count()!=targets.Count)throw new InvalidOperationException("同じ顔メッシュを重複登録できません。");
+   if(targets.Select(t=>t.label).Distinct().Count()!=targets.Count)throw new InvalidOperationException("対象名を区別できる名前にしてください。");
+   foreach(var t in targets)
+   {
+    if(!t.mesh.transform.IsChildOf(root.transform))throw new InvalidOperationException(t.label+": メッシュをアバター内に指定してください。");
+    Validate(t.mesh,LipSyncSetup.ResolveNames(t.visemes,t.mesh),t.label);
+
+   }
+   var meshes=(d.faceTrackingMeshes??new List<SkinnedMeshRenderer>()).Where(r=>r).Concat(targets.Select(t=>t.mesh)).Distinct().ToList();
+   if(meshes.Count>16)throw new InvalidOperationException("Face Tracking Meshes合計16個を超えます。");
+   if(d.faceTrackingBlendshapesSetList?.Any(set=>set.setName?.StartsWith("NSL_LSS_")==true)==true)
+    throw new InvalidOperationException("生成済みの設定が重複しています。");
+   return meshes;
   }
   private static VRCExpressionsMenu PagedMenu(string name,List<Control> controls)
   {

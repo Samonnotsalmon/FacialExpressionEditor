@@ -82,11 +82,12 @@ namespace Samon.FacialExpressionEditor.Editor
             if (_showSetupCamera)
             {
                 var height = set.previewHeight; var zoom = set.previewZoom;
-                DrawSetupCamera(AvatarRoot, ref height, ref zoom);
+                DrawSetupCamera(AvatarRoot, ref height, ref zoom, !ShowDetail);
                 if (height != set.previewHeight || zoom != set.previewZoom)
                 {
                     Modify(set, "プレビューカメラの位置", () => { set.previewHeight = height; set.previewZoom = zoom; });
                     DisposePreview(); _thumbnails.Clear();
+                    GUIUtility.ExitGUI();
                 }
             }
             // リストを直接変更するUIはコピーに対して描き、変更があったときだけUndoを記録する。
@@ -97,7 +98,12 @@ namespace Samon.FacialExpressionEditor.Editor
             EditorGUILayout.Space();
             DrawReplacementLayers(set);
             _showOriginalFaceLayers = EditorGUILayout.Foldout(_showOriginalFaceLayers, "残す元FXの顔制御（詳細）", true);
-            if (_showOriginalFaceLayers) DrawOriginalFaceLayers(set);
+            if (_showOriginalFaceLayers)
+            {
+                EnsurePreview();
+                DrawOriginalFaceLayers(set);
+            }
+            else if (_selectionKind == SelectionKind.OriginalClip) Select(SelectionKind.None, null, null);
             EditorGUILayout.LabelField("元メニューの編集はModular Avatarで行ってください。", EditorStyles.wordWrappedMiniLabel);
             EditorGUILayout.Space();
         }
@@ -120,7 +126,7 @@ namespace Samon.FacialExpressionEditor.Editor
                 var next = EditorGUILayout.ToggleLeft(layer.name + suffix, was);
                 if (next != was) Modify(set, "置き換えるFXを選択", () => FxLayerSelection.SetSelected(set, layer.name, next));
             }
-            EditorGUILayout.HelpBox("チェックした元FXレイヤーを置き換えます。チェックを外すとパーツ取り込み・詳細設定による削除も解除します。顔カーブ除去は「残す元FXの顔制御（詳細）」で変更できます。瞬き・口キャンセルの内容は「まばたき・口」で指定します。", MessageType.Info);
+            EditorGUILayout.HelpBox("チェックした元FXレイヤーを置き換えます。チェックを外すとパーツ取り込み・詳細設定による削除も解除します。顔カーブ除去は「残す元FXの顔制御（詳細）」で変更できます。瞬き・口キャンセルの内容は「まばたき」「口キャンセル」で指定します。", MessageType.Info);
         }
 
         private void DuplicateFaceSetup(ExpressionSet set)

@@ -13,8 +13,53 @@ namespace Samon.FacialExpressionEditor.Editor
 
         [SerializeField] private string _selectedNodeId;
         [SerializeField] private bool _showSwitchEffect;
+        [SerializeField] private bool _showMenuTools;
         private readonly HashSet<string> _collapsedFolders = new HashSet<string>();
         private string _menuDragCandidate;
+        [SerializeField] private string _gestureNodeId;
+        [SerializeField] private bool _organizeMenu;
+
+        private void DrawAssignmentHeader(ExpressionSet set)
+        {
+            var sets = ExpressionSetUtility.TreeOrder(set).Select(t => t.node)
+                .Where(n => n.kind == MenuNodeKind.GestureSet && set.FindGestureSet(n.gestureSetId) != null).ToList();
+            if (!sets.Any(n => n.id == _gestureNodeId))
+                _gestureNodeId = (sets.Find(n => n.id == set.defaultModeId) ?? sets.FirstOrDefault())?.id;
+            if (sets.Count == 0) return;
+            var mode = GUILayout.Toolbar(_organizeMenu ? 1 : 0, new[] { "ジェスチャー", "固定フォルダ・セット管理" });
+            if ((mode == 1) != _organizeMenu)
+            {
+                _organizeMenu = mode == 1;
+                Navigate(Tab.Menu);
+            }
+            if (_organizeMenu) return;
+            var index = sets.FindIndex(n => n.id == _gestureNodeId);
+            var next = EditorGUILayout.Popup("表情セット", index, sets.Select(n => ExpressionSetUtility.NodeName(set, n)).ToArray());
+            if (next >= 0 && next != index)
+            {
+                _selectedNodeId = _gestureNodeId = sets[next].id;
+                Navigate(Tab.Menu);
+            }
+        }
+
+        private void DrawFixedTargets(ExpressionSet set)
+        {
+            EditorGUILayout.LabelField("固定用フォルダにドロップ", EditorStyles.boldLabel);
+            var folders = ExpressionSetUtility.TreeOrder(set).Where(t => t.node.kind == MenuNodeKind.Folder).ToList();
+            if (folders.Count == 0) EditorGUILayout.LabelField("「固定フォルダ・セット管理」で追加できます。", EditorStyles.wordWrappedMiniLabel);
+            foreach (var (folder, depth) in folders)
+            {
+                var rect = GUILayoutUtility.GetRect(0, 24, GUILayout.ExpandWidth(true));
+                HandleMenuDrop(set, rect, folder);
+                if (GUI.Button(rect, new string('　', depth) + folder.name + "  ›", EditorStyles.miniButton))
+                {
+                    _organizeMenu = true;
+                    _selectedNodeId = folder.id;
+                    _collapsedFolders.Clear();
+                    Navigate(Tab.Menu);
+                }
+            }
+        }
 
         /// <summary>
         /// 表情メニュー（FaceEmoと同じく、表情セットと固定の表情を「モード」として並べる）と、
@@ -23,7 +68,16 @@ namespace Samon.FacialExpressionEditor.Editor
         private void DrawMenuTab(ExpressionSet set)
         {
             var width = CenterWidth;
-            DrawMenuIconSettings(set);
+            var active = set.menu.Find(n => n.kind == MenuNodeKind.GestureSet && n.id == _gestureNodeId);
+            if (!_organizeMenu && active != null && set.FindGestureSet(active.gestureSetId) is GestureSet current)
+            {
+                DrawGestureSetSection(set, current);
+                return;
+            }
+            if (!set.menu.Any(n => n.id == _selectedNodeId))
+                _selectedNodeId = (ExpressionSetUtility.DefaultMode(set) ?? set.menu.FirstOrDefault(n => n.kind == MenuNodeKind.GestureSet))?.id;
+            _showMenuTools = EditorGUILayout.Foldout(_showMenuTools, "MAメニュー保存・アイコン", true);
+            if (_showMenuTools) DrawMenuIconSettings(set);
 
             _showSwitchEffect = EditorGUILayout.Foldout(_showSwitchEffect, "固定表情への切り替え（瞬き・演出）", true);
             if (_showSwitchEffect)
@@ -38,10 +92,7 @@ namespace Samon.FacialExpressionEditor.Editor
 
             EditorGUILayout.LabelField("表情メニュー", EditorStyles.boldLabel);
             EditorGUILayout.LabelField(
-                "ゲーム内の「表情選択」には、この並びのまま、表情セットのジェスチャーに割り当てた表情と固定だけの表情が自動で並び、選ぶと固定されます。" +
-                "表情セットが2つ以上あるときは、ゲーム内のメニューで表情セットを切り替えられます（★が何も選んでいないときの表情セット）。" +
-                "表情セットの切り替えと表情選択は、後から選んだほうが表示されます。" +
-                "ここに追加するのは、ジェスチャーに割り当てない固定だけの表情です（ライブラリからドロップ。ドラッグで並べ替え・フォルダへ移動）。",
+                "セットを選択し「ジェスチャー」で左右の手を設定。固定だけに使う表情は一覧からフォルダへドラッグ。★は初期セットです。",
                 EditorStyles.wordWrappedMiniLabel);
 
             var defaultNode = ExpressionSetUtility.DefaultMode(set);
@@ -68,7 +119,7 @@ namespace Samon.FacialExpressionEditor.Editor
                         set.gestureSets.Add(gestureSet);
                         ExpressionSetUtility.MoveNode(set, node, parentId, null);
                     });
-                    _selectedNodeId = node.id;
+                    _gestureNodeId = _selectedNodeId = node.id;
                 }
                 if (GUILayout.Button("フォルダを追加"))
                 {
@@ -78,19 +129,19 @@ namespace Samon.FacialExpressionEditor.Editor
                 }
             }
 
+            var folder = set.menu.Find(n => n.id == _selectedNodeId && n.kind == MenuNodeKind.Folder);
+            if (folder != null && GUILayout.Button($"「{folder.name}」に固定表情を追加・作成…"))
+            {
+                var source = _selectionKind == SelectionKind.Expression ? set.FindExpression(_selectedId) : null;
+                ShowNewExpressionMenu(set, source, id =>
+                {
+                    if (!set.menu.Contains(folder)) return;
+                    var node = new MenuNode { kind = MenuNodeKind.Expression, expressionId = id };
+                    ExpressionSetUtility.MoveNode(set, node, folder.id, null);
+                    _collapsedFolders.Remove(folder.id);
+                }, folder.name);
+            }
             DrawGestureSetsOutsideMenu(set);
-
-            EditorGUILayout.Space(12);
-            var selected = set.menu.Find(n => n.id == _selectedNodeId);
-            var selectedSet = selected != null && selected.kind == MenuNodeKind.GestureSet ? set.FindGestureSet(selected.gestureSetId) : null;
-            if (selectedSet != null)
-            {
-                DrawGestureSetSection(set, selectedSet);
-            }
-            else
-            {
-                EditorGUILayout.HelpBox("メニューの表情セットを選ぶと、ここにジェスチャーの割り当てが出ます。", MessageType.None);
-            }
         }
 
         private IEnumerable<(MenuNode node, int depth)> VisibleMenuRows(ExpressionSet set)
@@ -208,6 +259,7 @@ namespace Samon.FacialExpressionEditor.Editor
             if (e.type == EventType.MouseDown && e.button == 0 && rect.Contains(e.mousePosition))
             {
                 _selectedNodeId = node.id;
+                if (node.kind == MenuNodeKind.GestureSet) _gestureNodeId = node.id;
                 if (expression != null) Select(SelectionKind.Expression, expression.id, null);
                 GUI.FocusControl(null);
                 Repaint();
@@ -350,7 +402,7 @@ namespace Samon.FacialExpressionEditor.Editor
             {
                 useCommon = EditorGUILayout.Popup("演出", useCommon ? 0 : 1, new[] { "共通の瞬き", "別の表情を挟む" }) == 0;
                 nextIndex = useCommon ? index : EditorGUILayout.Popup("挟む表情", index, names);
-                if (useCommon) EditorGUILayout.LabelField("「まばたき・口」で設定した目閉じを使います。", EditorStyles.wordWrappedMiniLabel);
+                if (useCommon) EditorGUILayout.LabelField("「まばたき」で設定した目閉じを使います。", EditorStyles.wordWrappedMiniLabel);
                 hold = EditorGUILayout.Slider(useCommon ? "目を閉じている時間（秒）" : "挟む時間（秒）", effect.holdTime, 0f, 1f);
                 fade = EditorGUILayout.Slider("次の表情へ移る時間（秒）", effect.fadeTime, 0f, 1f);
             }

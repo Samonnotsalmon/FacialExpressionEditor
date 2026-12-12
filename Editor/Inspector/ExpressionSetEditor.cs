@@ -5,14 +5,11 @@ using UnityEngine;
 
 namespace Samon.FacialExpressionEditor.Editor
 {
-    /// <summary>
-    /// 表情データの仮インスペクタ。専用ウィンドウ（Phase 3）ができるまでの編集用。
-    /// </summary>
     [CustomEditor(typeof(ExpressionSet))]
     internal class ExpressionSetEditor : UnityEditor.Editor
     {
         private bool _showExpressions;
-        private bool _showParts = true;
+        private bool _showParts;
         private bool _showAdvanced;
         private readonly HashSet<string> _openPartProperties = new HashSet<string>();
 
@@ -20,15 +17,20 @@ namespace Samon.FacialExpressionEditor.Editor
         {
             var set = (ExpressionSet)target;
 
-            // 変更が無ければUndoには積まれない。
+            EditorGUILayout.HelpBox("表情データを選択中です。Play前の確認はシーン内の配置先で行います。", MessageType.Info);
+            DrawPlacementButton(set);
+            EditorGUILayout.LabelField("登録表情", $"{set.expressions.Count} 件");
+            EditorGUILayout.LabelField("表情セット", $"{set.gestureSets.Count} 組");
+            EditorGUILayout.LabelField("パーツ", $"{set.parts.Count} 件");
+            if (GUILayout.Button("このデータで割り当てを開く", GUILayout.Height(28)))
+            {
+                var setups = AvatarSetup.FindSetups().Where(s => s.expressionSet == set && AvatarSetup.AvatarRootOf(s))
+                    .OrderByDescending(ExpressionEditorWindow.IsPlaced).ToArray();
+                ChooseSetup(setups, a => ExpressionEditorWindow.OpenPage(a, ExpressionEditorWindow.Tab.Menu));
+            }
+            EditorGUILayout.LabelField("変更はこのデータを使うすべての設定に反映されます。", EditorStyles.wordWrappedMiniLabel);
             Undo.RecordObject(set, "表情セットを編集");
             EditorGUI.BeginChangeCheck();
-
-            if (GUILayout.Button("表情エディタを開く", GUILayout.Height(26)))
-            {
-                ExpressionEditorWindow.Open(null);
-            }
-
             set.defaultTransitionDuration = EditorGUILayout.FloatField("遷移時間（秒）", set.defaultTransitionDuration);
 
             EditorGUILayout.HelpBox("表情メニュー・表情セット（ジェスチャー）・固定の表情は、表情エディタで編集します。", MessageType.None);
@@ -47,6 +49,33 @@ namespace Samon.FacialExpressionEditor.Editor
 
 
 
+
+        internal static void DrawPlacementButton(ExpressionSet set, FacialExpressionAvatar prefab = null)
+        {
+            if (!GUILayout.Button("シーンの配置先を選択")) return;
+            var matches = Object.FindObjectsByType<FacialExpressionAvatar>(FindObjectsInactive.Include, FindObjectsSortMode.None)
+                .Where(a => a.expressionSet == set && ExpressionEditorWindow.IsPlaced(a))
+                .Where(a => !prefab || PrefabUtility.GetCorrespondingObjectFromSource(a) == prefab).ToArray();
+            ChooseSetup(matches, a => Selection.activeGameObject = a.gameObject);
+        }
+
+        private static void ChooseSetup(FacialExpressionAvatar[] setups, System.Action<FacialExpressionAvatar> select)
+        {
+            if (setups.Length == 0)
+            {
+                EditorUtility.DisplayDialog("表情データ", "該当する設定がありません。このデータを使う設定用Prefabをシーンのアバターに配置してください。", "閉じる");
+                return;
+            }
+            if (setups.Length == 1) { select(setups[0]); return; }
+            var menu = new GenericMenu();
+            int index = 0;
+            foreach (var setup in setups)
+            {
+                var label = (++index) + ". " + AvatarSetup.DisplayName(setup) + "　" + setup.name;
+                menu.AddItem(new GUIContent(label), false, () => select(setup));
+            }
+            menu.ShowAsContext();
+        }
 
         private void DrawParts(ExpressionSet set)
         {

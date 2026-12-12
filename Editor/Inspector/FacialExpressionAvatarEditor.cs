@@ -1,4 +1,5 @@
 using System;
+using Tab = Samon.FacialExpressionEditor.Editor.ExpressionEditorWindow.Tab;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
@@ -19,37 +20,104 @@ namespace Samon.FacialExpressionEditor.Editor
         private bool _showExpressions = true;
         private bool _showDetails;
 
+        private bool _showUsage = true;
+        private bool _showLip;
+        private readonly ExpressionEditorWindow.SetupReport _report = new ExpressionEditorWindow.SetupReport();
+
         public override void OnInspectorGUI()
         {
             var avatar = (FacialExpressionAvatar)target;
-
-            // Keep the common operations visible; references and legacy controls are optional.
             var root = AvatarSetup.AvatarRootOf(avatar);
-            var descriptor = root != null ? root.GetComponent<VRCAvatarDescriptor>() : null;
+            var descriptor = root ? root.GetComponent<VRCAvatarDescriptor>() : null;
             var set = avatar.expressionSet;
-            LipSyncSettingsGUI.Draw(avatar, root);
-            if (GUILayout.Button("表情エディタを開く", GUILayout.Height(28)))
-            {
-                if (set != null) ExpressionEditorWindow.Open(avatar);
-                else ExpressionEditorWindow.OpenStart(root);
-            }
-            using (new EditorGUI.DisabledScope(set == null || descriptor == null))
-            if (GUILayout.Button("複製してこのアバター専用にする", GUILayout.Height(24)))
-            {
-                DuplicateSet(avatar, set);
-                GUIUtility.ExitGUI();
-            }
-            if (set == null) EditorGUILayout.HelpBox("表情データが未設定です。", MessageType.Warning);
-            if (root == null) EditorGUILayout.HelpBox("詳細設定で編集に使うアバターを指定してください。", MessageType.Warning);
-            else if (descriptor == null) EditorGUILayout.HelpBox("指定したオブジェクトにVRC Avatar Descriptorがありません。詳細設定でアバターを確認してください。", MessageType.Warning);
-            if (set != null && avatar.faceVariant == null)
-                EditorGUILayout.HelpBox("ベース顔が未設定です。詳細設定から作成できます。", MessageType.Info);
-            if (root != null && set != null && avatar.faceVariant != null && !set.independentClips
-                && FaceVariantUtility.Mismatched(avatar.faceVariant, root).Count > 0)
-                EditorGUILayout.HelpBox("アバターと登録したベース顔に違いがあります。詳細設定で確認してください。", MessageType.Warning);
-            _showDetails = EditorGUILayout.Foldout(_showDetails, "詳細設定", true);
-            if (!_showDetails) return;
+            bool placed = ExpressionEditorWindow.IsPlaced(avatar);
+            if (root) EditorGUILayout.LabelField((placed ? "配置先　" : "編集用　") + root.name, EditorStyles.boldLabel);
 
+            if (!set)
+            {
+                EditorGUILayout.HelpBox("表情データが未設定です。", MessageType.Info);
+                if (GUILayout.Button("新しく始める", GUILayout.Height(30))) ExpressionEditorWindow.OpenStart(root);
+                if (GUILayout.Button("既存の表情データを指定…")) _showDetails = true;
+            }
+            else
+            {
+                EditorGUILayout.LabelField("表情データ", set.name);
+                using (new EditorGUI.DisabledScope(!descriptor))
+                    Jump(avatar, Tab.Menu, "表情エディタを開く", GUILayout.Height(30));
+            }
+            if (!descriptor)
+                EditorGUILayout.HelpBox("アバターの中に配置するか、「表情データ・ベース顔」でDescriptorのあるアバターを指定してください。", MessageType.Warning);
+            if (!placed && set)
+            {
+                EditorGUILayout.HelpBox("Play前の確認はシーン内の配置先で行います。", MessageType.Info);
+                ExpressionSetEditor.DrawPlacementButton(set, EditorUtility.IsPersistent(avatar) ? avatar : null);
+            }
+            if (set && descriptor)
+            {
+                if (Event.current.type == EventType.Layout) _report.Evaluate(avatar);
+                if (_report.Issues.Count > 0)
+                {
+                    EditorGUILayout.HelpBox($"必須設定が残り {_report.Issues.Count} 件です。ビルドが止まると、ほかの設定も反映されません。", MessageType.Error);
+                    foreach (var issue in _report.Issues)
+                    {
+                        EditorGUILayout.LabelField(issue.message, EditorStyles.wordWrappedLabel);
+                        Jump(avatar, issue.tab, ExpressionEditorWindow.TabLabels[(int)issue.tab] + " を確認");
+                    }
+                }
+                else if (placed)
+                    EditorGUILayout.HelpBox("FEEの必須設定を確認済みです。Playで動作を確認してください。", MessageType.Info);
+                if (_report.WriteDefaultsWarning != null) Jump(avatar, Tab.Home, "ホームでMMDの注意を確認");
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    Jump(avatar, Tab.Face, "動作設定");
+                    Jump(avatar, Tab.Parts, "パーツ");
+                }
+
+                _showUsage = EditorGUILayout.Foldout(_showUsage,
+                    $"使用状況　使用表情 {_report.AssignedCount} / 登録 {set.expressions.Count}", true, EditorStyles.foldoutHeader);
+                if (_showUsage)
+                {
+                    using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+                    {
+                        Usage(avatar, Tab.Menu, $"表情セット {set.gestureSets.Count} 組");
+                        Usage(avatar, Tab.Parts, $"{set.parts.Count} 件");
+                        Usage(avatar, Tab.Blink, set.UsesExistingBlink && set.blinkAnimation ? set.blinkAnimation.name :
+                            set.blinkPose ? "専用の目閉じ" : set.customBlink ? "シェイプキー" : "Descriptor");
+                        Usage(avatar, Tab.Eyes, set.manualEyeLook ? "手動操作 ON" : "手動操作 OFF");
+                        Usage(avatar, Tab.Mmd, set.mmdConvertFaceToBody ? set.mmdFacePath + " → Body" : "Body変換 OFF");
+                    }
+                }
+            }
+            if (set && !avatar.faceVariant)
+                EditorGUILayout.HelpBox("ベース顔が未設定です。「表情データ・ベース顔」から作成できます。", MessageType.Info);
+            if (root && set && avatar.faceVariant && !set.independentClips && FaceVariantUtility.Mismatched(avatar.faceVariant, root).Count > 0)
+                EditorGUILayout.HelpBox("アバターと登録したベース顔に違いがあります。「表情データ・ベース顔」で確認してください。", MessageType.Warning);
+            _showDetails = EditorGUILayout.Foldout(_showDetails, "表情データ・ベース顔", true, EditorStyles.foldoutHeader);
+            if (_showDetails) DrawDetails(avatar);
+
+            var state = LipSyncProfileUtility.Resolve(avatar)?.enabled == true ? "ON" : "OFF";
+            var draft = LipSyncProfileUtility.DraftStatus(avatar);
+            if (draft != "") EditorGUILayout.HelpBox("リップシンク　" + draft, MessageType.Warning);
+            _showLip = EditorGUILayout.Foldout(_showLip, "リップシンク切り替え　" + state, true, EditorStyles.foldoutHeader);
+            if (_showLip) LipSyncSettingsGUI.Draw(avatar, root);
+        }
+
+        private static void Jump(FacialExpressionAvatar avatar, Tab tab, string label, params GUILayoutOption[] options)
+        {
+            if (GUILayout.Button(label, options)) ExpressionEditorWindow.OpenPage(avatar, tab);
+        }
+
+        private void Usage(FacialExpressionAvatar avatar, Tab tab, string status)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                Jump(avatar, tab, ExpressionEditorWindow.TabLabels[(int)tab], GUILayout.Width(92));
+                EditorGUILayout.LabelField(_report.Issues.Any(i => i.tab == tab) ? "要設定" : status, EditorStyles.wordWrappedLabel);
+            }
+        }
+
+        private void DrawDetails(FacialExpressionAvatar avatar)
+        {
             serializedObject.Update();
             EditorGUILayout.PropertyField(serializedObject.FindProperty(nameof(FacialExpressionAvatar.expressionSet)),
                 new GUIContent("表情データ"));
@@ -57,12 +125,12 @@ namespace Samon.FacialExpressionEditor.Editor
                 new GUIContent("ベース顔"));
             EditorGUILayout.PropertyField(serializedObject.FindProperty(nameof(FacialExpressionAvatar.sourceAvatar)),
                 new GUIContent("編集に使うアバター", "表情エディタで、プレビューと元FXの読み取りに使うアバター（プレハブ）。アバターの中に入れたときは、入れた先のアバターを使います。"));
-            serializedObject.ApplyModifiedProperties();
+            if (serializedObject.ApplyModifiedProperties()) GUIUtility.ExitGUI();
 
             // アバターの中にあればそのアバター、無ければ編集に使うアバター。
-            root = AvatarSetup.AvatarRootOf(avatar);
-            descriptor = root != null ? root.GetComponent<VRCAvatarDescriptor>() : null;
-            set = avatar.expressionSet;
+            var root = AvatarSetup.AvatarRootOf(avatar);
+            var descriptor = root != null ? root.GetComponent<VRCAvatarDescriptor>() : null;
+            var set = avatar.expressionSet;
 
             EditorGUILayout.Space();
             if (set == null)
@@ -79,8 +147,13 @@ namespace Samon.FacialExpressionEditor.Editor
                 return;
             }
 
-            var fx = FxImporter.GetFx(descriptor);
-            DrawExpressionSet(avatar, descriptor, set, fx);
+            Jump(avatar, Tab.Setup, "基本設定・元FXを開く");
+            if (GUILayout.Button("複製してこのアバター専用にする…"))
+            {
+                DuplicateSet(avatar, set);
+                GUIUtility.ExitGUI();
+            }
+            DrawExpressionSet(set);
             DrawNewExpression(avatar, root, set);
 
             EditorGUILayout.Space();
@@ -99,13 +172,8 @@ namespace Samon.FacialExpressionEditor.Editor
             }
         }
 
-        private void DrawExpressionSet(FacialExpressionAvatar avatar, VRCAvatarDescriptor descriptor, ExpressionSet set,
-            UnityEditor.Animations.AnimatorController fx)
+        private static void DrawExpressionSet(ExpressionSet set)
         {
-            EditorGUILayout.LabelField("表情データ", EditorStyles.boldLabel);
-            EditorGUILayout.LabelField("表情セット", $"{set.gestureSets.Count} 組");
-            EditorGUILayout.LabelField("表情", $"{set.expressions.Count} 件");
-            EditorGUILayout.LabelField("パーツ", $"{set.parts.Count} 件");
             var replaced = set.originalGestureLayers.Concat(set.originalPartLayers).ToList();
             EditorGUILayout.LabelField("置き換える元FXレイヤー", replaced.Count > 0 ? string.Join(", ", replaced) : "（なし）");
 

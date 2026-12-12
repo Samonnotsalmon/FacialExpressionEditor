@@ -81,6 +81,18 @@ namespace Samon.FacialExpressionEditor.Editor
             owner.lipSyncDraftProfileStamp = Stamp(owner.lipSyncProfile);
             Dirty(owner);
         }
+        internal static string DraftStatus(FacialExpressionAvatar owner)
+        {
+            if (!owner.lipSyncProfile || string.IsNullOrEmpty(owner.lipSyncDraftProfileStamp)) return "";
+            if (owner.lipSyncDraftProfileStamp != Stamp(owner.lipSyncProfile)) return "Prefabの共通設定が更新されています";
+            var draft = Copy(owner.lipSyncSwitch);
+            var saved = Resolve(owner);
+            // Mesh bindings are local and take effect without saving the shared profile.
+            foreach (var target in draft.targets)
+                target.mesh = saved.targets.Find(t => t.id == target.id)?.mesh;
+            return JsonUtility.ToJson(draft) == JsonUtility.ToJson(saved) ? "" : "共通設定に未保存の変更があります";
+        }
+
         public static void EnsureDraft(FacialExpressionAvatar owner)
         {
             if (owner.lipSyncProfile && string.IsNullOrEmpty(owner.lipSyncDraftProfileStamp)) LoadDraft(owner);
@@ -147,17 +159,23 @@ namespace Samon.FacialExpressionEditor.Editor
             {
                 if (!owner.lipSyncProfile) continue;
                 var config = Copy(Resolve(owner));
-                if (config.enabled)
-                    foreach(var target in config.targets)
-                    {
-                        if (!target.mesh) throw new InvalidOperationException("リップシンク対象が見つかりません："+target.label+"。Inspectorで顔メッシュを割り当ててください。");
-                        var paths=owner.lipSyncProfile.references.Find(p=>p.targetId==target.id);
-                        if ((!string.IsNullOrEmpty(paths?.photoFocus)&&!target.photoFocus)||(!string.IsNullOrEmpty(paths?.photoRoot)&&!target.photoRoot))
-                            throw new InvalidOperationException("撮影対象が見つかりません："+target.label+"。詳細設定の撮影対象を確認してください。");
-                    }
+                ValidateReferences(owner, config);
                 owner.lipSyncSwitch=config;owner.lipSyncProfile=null; // Only the NDMF build clone.
             }
         }
+        internal static void ValidateReferences(FacialExpressionAvatar owner, LipSyncSwitchSettings config)
+        {
+            if (!owner.lipSyncProfile) return;
+            if (config.enabled)
+                foreach(var target in config.targets)
+                {
+                    if (!target.mesh) throw new InvalidOperationException("リップシンク対象が見つかりません："+target.label+"。Inspectorで顔メッシュを割り当ててください。");
+                    var paths=owner.lipSyncProfile.references.Find(p=>p.targetId==target.id);
+                    if ((!string.IsNullOrEmpty(paths?.photoFocus)&&!target.photoFocus)||(!string.IsNullOrEmpty(paths?.photoRoot)&&!target.photoRoot))
+                        throw new InvalidOperationException("撮影対象が見つかりません："+target.label+"。詳細設定の撮影対象を確認してください。");
+                }
+        }
+
         public static void Duplicate(FacialExpressionAvatar source, FacialExpressionAvatar destination)
         {
             LipSyncProfile profile = null;

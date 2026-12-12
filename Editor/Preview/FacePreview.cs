@@ -32,6 +32,8 @@ namespace Samon.FacialExpressionEditor.Editor
         // 直前のクリップで変えたもの。次に適用する前に、これだけを元に戻す。
         private readonly HashSet<Renderer> _touchedRenderers = new HashSet<Renderer>();
         private readonly HashSet<GameObject> _touchedObjects = new HashSet<GameObject>();
+        private readonly Dictionary<Transform, (Vector3 position, Quaternion rotation, Vector3 scale)> _poseBones =
+            new Dictionary<Transform, (Vector3, Quaternion, Vector3)>();
 
         // Shader previews use owned copies; shared material assets must never be edited.
         private readonly Dictionary<(Renderer renderer, int slot), (Material source, Material copy)> _previewMaterials =
@@ -330,6 +332,31 @@ namespace Samon.FacialExpressionEditor.Editor
             if (clip != null) ApplyClip(clip, clip.length * Mathf.Clamp01(normalizedTime));
         }
 
+        // Only the isolated gaze preview may animate transforms. The regular preview
+        // deliberately ignores body animation in AFK and dance clips.
+        public void ApplyEyePose(AnimationClip pose)
+        {
+            Apply(pose, 0);
+            if (!pose) return;
+            var bones = new AnimationClip { hideFlags = HideFlags.HideAndDontSave };
+            try
+            {
+                foreach (var binding in AnimationUtility.GetCurveBindings(pose))
+                {
+                    if (binding.type != typeof(Transform) || string.IsNullOrEmpty(binding.path)) continue;
+                    var target = _clone.transform.Find(binding.path);
+                    if (!target) continue;
+                    if (!_poseBones.ContainsKey(target))
+                        _poseBones.Add(target, (target.localPosition, target.localRotation, target.localScale));
+                    AnimationUtility.SetEditorCurve(bones, binding, AnimationUtility.GetEditorCurve(pose, binding));
+                }
+                if (_poseBones.Count == 0) return;
+                bones.SampleAnimation(_clone, 0);
+                foreach (var entry in _baked) _needsBake.Add(entry.skinned);
+            }
+            finally { Object.DestroyImmediate(bones); }
+        }
+
         private void ApplyClip(AnimationClip clip, float time)
         {
             ClipApplier.Apply(_clone, clip, time, _touchedRenderers, _touchedObjects, EditableMaterial);
@@ -363,6 +390,17 @@ namespace Samon.FacialExpressionEditor.Editor
 
         private void Restore()
         {
+            if (_poseBones.Count > 0)
+            {
+                foreach (var pair in _poseBones)
+                {
+                    pair.Key.localPosition = pair.Value.position;
+                    pair.Key.localRotation = pair.Value.rotation;
+                    pair.Key.localScale = pair.Value.scale;
+                }
+                _poseBones.Clear();
+                foreach (var entry in _baked) _needsBake.Add(entry.skinned);
+            }
             foreach (var pair in _previewMaterials.Values)
                 if (pair.source != null && pair.copy != null) pair.copy.CopyPropertiesFromMaterial(pair.source);
             foreach (var renderer in _touchedRenderers)

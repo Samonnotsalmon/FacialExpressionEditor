@@ -27,7 +27,7 @@ namespace Samon.FacialExpressionEditor.Editor
             if (_lastPreviewTick == 0) _lastPreviewTick = now;
             var delta = now - _lastPreviewTick;
             if (!_playing) _lastPreviewTick = now;
-            if (!_playing || !_detailTimeVarying || _detailClip == null || UsesDetailSlider || delta < 1.0 / 30) return;
+            if (!ShowDetail || !_playing || !_detailTimeVarying || _detailClip == null || UsesDetailSlider || delta < 1.0 / 30) return;
             _lastPreviewTick = now;
             _playTime += (float)delta;
             if (_playTime > _detailClip.length)
@@ -59,7 +59,7 @@ namespace Samon.FacialExpressionEditor.Editor
 
         private void DrawDetail(ExpressionSet set)
         {
-            EditorGUILayout.LabelField("プレビュー", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField(IsTaskPreview ? TabLabels[(int)_tab] + " のプレビュー" : "プレビュー", EditorStyles.boldLabel);
             var size = DetailWidth - 10;
             var rect = GUILayoutUtility.GetRect(size, size, GUILayout.ExpandWidth(false));
             PreviewRect=rect;
@@ -67,13 +67,18 @@ namespace Samon.FacialExpressionEditor.Editor
             var isFist = _selectionKind == SelectionKind.Fist;
             var expression = _selectionKind == SelectionKind.Expression || isFist ? set.FindExpression(_selectedId) : null;
             var part = _selectionKind == SelectionKind.Part ? set.parts.Find(p => p.id == _selectedId) : null;
-            PrepareDetailClip(expression, part);
+            if (IsTaskPreview) PrepareTaskClip(set);
+            else PrepareDetailClip(expression, part);
 
             if (Event.current.type == EventType.Repaint)
             {
-                if (_detailTextureDirty || _detailTexture == null)
+                var pixels = Mathf.RoundToInt(size * EditorGUIUtility.pixelsPerPoint);
+                if (_detailTextureDirty || _detailTexture == null || _detailTexture.width != pixels)
                 {
-                    if (part != null)
+                    if (_tab == Tab.Eyes) _preview.ApplyEyePose(_detailClip);
+                    else if (IsTaskPreview)
+                        _preview.Apply(_detailClip, _detailTimeVarying && _detailClip.length > 0 ? _playTime / _detailClip.length : 0);
+                    else if (part != null)
                     {
                         _preview.Apply(null);
                         _preview.Overlay(_detailClip, _detailTimeVarying && _detailClip.length > 0 ? _playTime / _detailClip.length : 1f);
@@ -86,7 +91,7 @@ namespace Samon.FacialExpressionEditor.Editor
                             _detailTimeVarying && _detailClip.length > 0 ? _playTime / _detailClip.length : 1f);
                     }
                     if (_detailTexture != null) DestroyImmediate(_detailTexture);
-                    _detailTexture = _preview.RenderStatic(Mathf.RoundToInt(size * EditorGUIUtility.pixelsPerPoint));
+                    _detailTexture = _tab == Tab.Lip ? RenderLipTarget(pixels) : _preview.RenderStatic(pixels);
                     _detailTexture.hideFlags = HideFlags.HideAndDontSave;
                     _detailTextureDirty = false;
                 }
@@ -114,6 +119,13 @@ namespace Samon.FacialExpressionEditor.Editor
             }
 
             _detailScroll = EditorGUILayout.BeginScrollView(_detailScroll);
+            if (IsTaskPreview)
+            {
+                DrawTaskControls(set);
+                EditorGUILayout.EndScrollView();
+                return;
+            }
+            if (_tab == Tab.Menu && !_organizeMenu) DrawFixedTargets(set);
             switch (_selectionKind)
             {
                 case SelectionKind.Expression when expression != null:
@@ -130,6 +142,11 @@ namespace Samon.FacialExpressionEditor.Editor
                     DrawPartDetail(set, part);
                     break;
                 case SelectionKind.OriginalClip when _selectedClip != null:
+                    if (GUILayout.Button("ベース顔に戻す"))
+                    {
+                        Select(SelectionKind.None, null, null);
+                        GUIUtility.ExitGUI();
+                    }
                     DrawOriginalClipDetail(_selectedId, _selectedClip);
                     break;
                 default:
@@ -186,6 +203,8 @@ namespace Samon.FacialExpressionEditor.Editor
                 ExpressionClipEditorWindow.Open(_avatar, expression);
             }
 
+            if (expression.clip && GUILayout.Button("複製して別の表情を編集"))
+                CreateExpressionFromBase(set, null, null, expression);
             EditorGUI.BeginChangeCheck();
             var name = EditorGUILayout.DelayedTextField("名前", expression.name);
             if (EditorGUI.EndChangeCheck())
@@ -363,7 +382,7 @@ namespace Samon.FacialExpressionEditor.Editor
 
         // プレビューの下に、握り具合（Fist）やパラメータの値（元FXのレイヤー）のスライダーを出すか。
         private bool UsesDetailSlider =>
-            (_selectionKind == SelectionKind.Fist || (_selectionKind == SelectionKind.OriginalClip &&
+            !IsTaskPreview && (_selectionKind == SelectionKind.Fist || (_selectionKind == SelectionKind.OriginalClip &&
                 OriginalTrigger(_selectedId, _selectedClip)?.Gradual == true)) && _detailTimeVarying;
 
         /// <summary>
@@ -389,7 +408,7 @@ namespace Samon.FacialExpressionEditor.Editor
             {
                 EditorGUILayout.LabelField("上のスライダーで、パラメータの値ごとの顔を確かめられます。", EditorStyles.wordWrappedMiniLabel);
             }
-            EditorGUILayout.LabelField("反応の編集・差し替えは「反応」タブ、レイヤーの除外は「アバター設定」で行います。",
+            EditorGUILayout.LabelField("レイヤーの除外は「基本設定・元FX」で行います。",
                 EditorStyles.wordWrappedMiniLabel);
             using (new EditorGUI.DisabledScope(true))
             {

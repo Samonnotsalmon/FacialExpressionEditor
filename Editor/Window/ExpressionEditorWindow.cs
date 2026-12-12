@@ -13,16 +13,16 @@ namespace Samon.FacialExpressionEditor.Editor
     /// </summary>
     internal partial class ExpressionEditorWindow : EditorWindow
     {
-        private const float LibraryWidth = 300f;
-        private const float DetailWidth = 280f;
+        private float LibraryWidth => Mathf.Clamp(position.width - NavWidth - DetailWidth - 482f, 200f, 300f);
+        private float DetailWidth => position.width < 1120 ? 240f : 280f;
 
-        private enum Tab { Menu, Parts, Face, AfkContacts, Setup }
+        internal enum Tab { Menu, Parts, Face, AfkContacts, Setup, Home, Blink, Mouth, Eyes, Mmd, Lip, Afk }
 
         // Fist：表情セットの表で、握り具合を使う手のFistのマスを選んだとき（握り込みの設定とプレビュー）。
         // OriginalClip：元FXの、コンタクト・PhysBoneなどで顔を動かすレイヤーのクリップ（_selectedId はレイヤー名）。
         private enum SelectionKind { None, Expression, Clip, Part, Fist, OriginalClip }
 
-        private static readonly string[] TabLabels = { "メニュー・ジェスチャー", "パーツ", "まばたき・口", "モーション連携", "アバター設定" };
+        internal static readonly string[] TabLabels = { "割り当て", "パーツ", "動作設定", "その他モーション", "基本設定・元FX", "ホーム", "まばたき", "口キャンセル", "視線操作", "MMD", "リップシンク", "AFK" };
 
         // 編集している表情設定（プロジェクトのプレハブか、シーンのアバターの中にあるもの）。
         [SerializeField] private FacialExpressionAvatar _avatar;
@@ -164,6 +164,11 @@ namespace Samon.FacialExpressionEditor.Editor
             _partCategoryDragCandidate = null;
             _partCategoryDropBefore = null;
             _avatar = avatar;
+            ResetPreviewTargets();
+            _selectedNodeId = _gestureNodeId = null;
+            _organizeMenu = false;
+            _centerScroll = Vector2.zero;
+            _tab = Tab.Menu;
             if (Set != null) ExpressionSetUtility.SynchronizeExpressionNames(Set);
             _faceDefaults = null;
             DisposePreview();
@@ -228,7 +233,9 @@ namespace Samon.FacialExpressionEditor.Editor
                 if (changed > 0) ShowNotification(new GUIContent($"元FXから、{changed} 件の表情のまばたき・リップシンクの設定を取り込みました"), 4);
             }
 
-            EnsurePreview();
+            if (Event.current.type == EventType.Layout) UpdatePreviewTarget(set);
+            if (ShowDetail || ShowLibrary || _tab == Tab.Face || _tab == Tab.Parts ||
+                (_tab == Tab.Setup && _showOriginalFaceLayers)) EnsurePreview();
             RefreshLibraryIfNeeded(set);
 
             // 使用状況と絞り込みはレイアウトのときだけ計算し直す（IMGUIはイベントごとにOnGUIが呼ばれるため）。
@@ -239,18 +246,10 @@ namespace Samon.FacialExpressionEditor.Editor
             }
 
             DrawBuildSetupWarnings(set);
-            var blinkWarning = FaceControlPlan.BlinkSetupWarning(set, AvatarRoot);
-            if (blinkWarning != null)
-            {
-                EditorGUILayout.HelpBox(blinkWarning, MessageType.Warning);
-                if (_tab != Tab.Face && GUILayout.Button("まばたきの設定を開く", GUILayout.Width(190)))
-                {
-                    _tab = Tab.Face; _showBlinkSettings = true; _centerScroll = Vector2.zero;
-                }
-            }
-            _tab = (Tab)GUILayout.Toolbar((int)_tab, TabLabels, GUILayout.Height(24));
             using (new EditorGUILayout.HorizontalScope())
             {
+                DrawNavigation();
+                if (ShowLibrary)
                 using (var library = new EditorGUILayout.VerticalScope(GUILayout.Width(LibraryWidth)))
                 {
                     DrawLibrary(set);
@@ -259,18 +258,29 @@ namespace Samon.FacialExpressionEditor.Editor
 
                 using (new EditorGUILayout.VerticalScope())
                 {
+                    if (_tab == Tab.Menu) DrawAssignmentHeader(set);
                     _centerScroll = EditorGUILayout.BeginScrollView(_centerScroll);
+                    GUILayout.Space(2);
+                    if (_tab != Tab.Menu) EditorGUILayout.LabelField(TabLabels[(int)_tab], EditorStyles.boldLabel);
                     switch (_tab)
                     {
                         case Tab.Menu: DrawMenuTab(set); break;
                         case Tab.Parts: DrawPartsTab(set); break;
-                        case Tab.Face: DrawFaceTab(set); break;
+                        case Tab.Face: DrawExpressionFlags(set); break;
+                        case Tab.Home: DrawHome(set); break;
+                        case Tab.Blink: DrawBlinkSettings(set); break;
+                        case Tab.Mouth: DrawMouthCanceler(set); break;
+                        case Tab.Eyes: DrawManualEyeLook(set); break;
+                        case Tab.Mmd: DrawMmdIntegration(set); break;
+                        case Tab.Afk: DrawMotionIntegration(set); break;
+                        case Tab.Lip: DrawLipSyncSwitch(); break;
                         case Tab.AfkContacts: DrawAfkContactsTab(set); break;
                         case Tab.Setup: DrawSetupTab(set); break;
                     }
                     EditorGUILayout.EndScrollView();
                 }
 
+                if (ShowDetail)
                 using (new EditorGUILayout.VerticalScope(GUILayout.Width(DetailWidth)))
                 {
                     DrawDetail(set);
@@ -419,6 +429,11 @@ namespace Samon.FacialExpressionEditor.Editor
 
         private void Select(SelectionKind kind, string id, AnimationClip clip, Hand hand = default)
         {
+            if (kind != SelectionKind.None && _hideDetail)
+            {
+                _hideDetail = false;
+                Repaint();
+            }
             _selectionKind = kind;
             _selectedId = id;
             _selectedClip = clip;
@@ -607,6 +622,6 @@ namespace Samon.FacialExpressionEditor.Editor
             return rects;
         }
 
-        private float CenterWidth => Mathf.Max(200, position.width - LibraryWidth - DetailWidth - 30);
+        private float CenterWidth => Mathf.Max(370, position.width - NavWidth - (ShowLibrary ? LibraryWidth : 0) - (ShowDetail ? DetailWidth : 0) - 34);
     }
 }

@@ -20,6 +20,7 @@ namespace Samon.FacialExpressionEditor.Editor
             var generating = InPhase(BuildPhase.Generating).BeforePlugin("nadena.dev.modular-avatar");
             generating.Run(LipSyncSwitchPass.Instance);
             generating.Run(GenerateMenuPass.Instance);
+            generating.Run("MMD用の顔を記録", MmdFaceBody.Capture);
 
             // MAで合成された付属FXも含めて、選択した表情レイヤーを置き換える。
             InPhase(BuildPhase.Transforming)
@@ -27,6 +28,7 @@ namespace Samon.FacialExpressionEditor.Editor
                 .WithRequiredExtension(typeof(AnimatorServicesContext), seq =>
                 {
                     seq.Run(GenerateFxPass.Instance);
+                    seq.Run("MMD用の顔をBodyに変更", MmdFaceBody.Apply);
                 });
 
             InPhase(BuildPhase.Optimizing)

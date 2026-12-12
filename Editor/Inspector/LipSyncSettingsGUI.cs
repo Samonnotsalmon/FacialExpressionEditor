@@ -10,6 +10,7 @@ namespace Samon.FacialExpressionEditor.Editor
         public static void Draw(FacialExpressionAvatar owner, GameObject root)
         {
             LipSyncProfileUtility.EnsureDraft(owner);
+            EditorGUILayout.LabelField(owner.lipSyncProfile ? "Prefab共通" : "個別設定", EditorStyles.boldLabel);
             var so = new SerializedObject(owner);
             var settings=so.FindProperty("lipSyncSwitch");
             EditorGUILayout.PropertyField(settings.FindPropertyRelative("enabled"), new GUIContent("リップシンク切り替えを使用"));
@@ -21,7 +22,11 @@ namespace Samon.FacialExpressionEditor.Editor
                 initial.intValue=EditorGUILayout.Popup("初期の発話先",Mathf.Clamp(initial.intValue-1,0,names.Length-1),names)+1;
             }
             so.ApplyModifiedProperties();
-            EditorGUILayout.LabelField("このアバターの顔メッシュ",EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("Playで使う設定", LipSyncProfileUtility.Resolve(owner)?.enabled == true ? "ON" : "OFF");
+            DrawStorage(owner);
+            config = owner.lipSyncSwitch;
+            if (config.targets.Count > 0)
+                EditorGUILayout.LabelField("顔メッシュ（この設定に即時反映）", EditorStyles.boldLabel);
             foreach(var target in config.targets)
             {
                 EditorGUI.BeginChangeCheck();
@@ -35,7 +40,6 @@ namespace Samon.FacialExpressionEditor.Editor
                 }
                 if(config.enabled&&!target.mesh)EditorGUILayout.HelpBox(target.label+"の顔メッシュを指定してください。",MessageType.Warning);
             }
-            DrawStorage(owner);
             if (GUILayout.Button("詳細・撮影設定を開く")) LipSyncEditorWindow.Open(owner);
         }
         internal static void DrawStorage(FacialExpressionAvatar owner)

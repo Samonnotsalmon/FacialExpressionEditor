@@ -41,7 +41,7 @@ namespace Samon.FacialExpressionEditor.Editor
 
             EditorGUILayout.Space();
             var width = CenterWidth;
-            const float labelWidth = 96f;
+            var labelWidth = width < 450 ? 78f : 96f;
             var slotWidth = Mathf.Min(220f, (width - labelWidth - 8) / 2);
 
             var header = GUILayoutUtility.GetRect(width, 18);
@@ -84,7 +84,8 @@ namespace Samon.FacialExpressionEditor.Editor
             EditorGUILayout.LabelField("組み合わせの上書き", EditorStyles.boldLabel);
             EditorGUILayout.LabelField("左右の表より優先されます（両手 Victory だけ別の表情にする、など）。", EditorStyles.miniLabel);
 
-            const float popupWidth = 110f;
+            var popupWidth = Mathf.Clamp((width - 224f) / 2, 60, 110);
+            var comboWidth = Mathf.Min(200, width - popupWidth * 2 - 76);
             foreach (var combo in mapping.combos.ToList())
             {
                 var row = GUILayoutUtility.GetRect(width, SlotHeight + 4);
@@ -103,10 +104,10 @@ namespace Samon.FacialExpressionEditor.Editor
                 var gripHand = dominantGesture == HandGesture.Fist && mapping.UsesFistWeight(dominant) ? dominant : (Hand?)null;
 
                 var slotX = row.x + popupWidth * 2 + 24;
-                DrawSlot(new Rect(slotX, row.y, 200, SlotHeight), set, combo.expressionId,
+                DrawSlot(new Rect(slotX, row.y, comboWidth, SlotHeight), set, combo.expressionId,
                     id => combo.expressionId = id, "組み合わせ", gripHand ?? Hand.Left, null, gripHand != null);
 
-                if (GUI.Button(new Rect(slotX + 206, row.y + 30, 44, 18), "削除"))
+                if (GUI.Button(new Rect(slotX + comboWidth + 6, row.y + 30, 44, 18), "削除"))
                 {
                     Modify(set, "組み合わせを削除", () => mapping.combos.Remove(combo));
                     GUIUtility.ExitGUI();
@@ -132,7 +133,8 @@ namespace Samon.FacialExpressionEditor.Editor
             Hand hand = Hand.Left, GestureMapping fistMapping = null, bool grip = false)
         {
             var expression = set.FindExpression(expressionId);
-            var thumbRect = new Rect(rect.x, rect.y, rect.height, rect.height);
+            var size = Mathf.Min(rect.height, Mathf.Max(40, rect.width - 106));
+            var thumbRect = new Rect(rect.x, rect.y, size, size);
             if (fistMapping != null) grip = fistMapping.UsesFistWeight(hand);
 
             var dropped = AcceptClipDrop(rect);
@@ -204,7 +206,7 @@ namespace Samon.FacialExpressionEditor.Editor
         /// </summary>
         private void DrawNewExpressionButton(Rect rect, ExpressionSet set, Expression current, Action<string> assign, string place)
         {
-            if (GUI.Button(rect, new GUIContent("＋", "新しい表情を作って、ここに割り当てます")))
+            if (GUI.Button(rect, new GUIContent("＋", "選択中の表情を割り当てるか、新規作成します")))
             {
                 ShowNewExpressionMenu(set, current, assign, place);
             }
@@ -216,7 +218,7 @@ namespace Samon.FacialExpressionEditor.Editor
         private void DrawGripToggle(Rect rect, ExpressionSet set, GestureMapping mapping, Hand hand)
         {
             var on = mapping.UsesFistWeight(hand);
-            var next = GUI.Toggle(rect, on, new GUIContent("握り具合（0でベース顔）",
+            var next = GUI.Toggle(rect, on, new GUIContent(rect.width < 160 ? "握り具合" : "握り具合（0でベース顔）",
                 "オンにすると、目元がベース顔からこのマスの表情へ変わります。口元はこの表情のままです。閉じ方は表情を編集して調整します。"));
             if (next == on) return;
 

@@ -28,5 +28,7 @@ Tests          export-ignore
 Tests.meta     export-ignore
 docs/tickets   export-ignore
 docs/tickets.meta export-ignore
+docs/development.md export-ignore
+docs/development.md.meta export-ignore
 docs/spec-ideas.md export-ignore
 docs/spec-ideas.md.meta export-ignore

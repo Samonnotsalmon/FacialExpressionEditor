@@ -505,8 +505,12 @@ namespace Samon.FacialExpressionEditor.Editor
                 if (copyFrom == null) return null;
                 var overridden = FaceVariantUtility.EffectiveOverride(variant, copyFrom);
                 var sourceClip = overridden?.clip ?? copyFrom.clip;
-                if (sourceClip == null || !AssetDatabase.CopyAsset(AssetDatabase.GetAssetPath(sourceClip), path)) return null;
-                clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(path);
+                if (sourceClip == null) return null;
+                // FBX内のサブアセットもクリップ単体として複製する。
+                clip = UnityEngine.Object.Instantiate(sourceClip);
+                clip.hideFlags = HideFlags.None;
+                clip.name = name;
+                AssetDatabase.CreateAsset(clip, path);
                 if (variant != null && !copyFrom.baseFaceBaked)
                     BaseFaceProcessor.Apply(variant, copyFrom.id, overridden != null, avatarRoot,
                         b => AnimationUtility.GetEditorCurve(clip, b), (b, c) => AnimationUtility.SetEditorCurve(clip, b, c));
@@ -520,7 +524,13 @@ namespace Samon.FacialExpressionEditor.Editor
 
             LipSyncProtection.Remove(clip, avatarRoot, set);
             Undo.RecordObject(set, "新しい表情を作成");
-            var expression = new Expression { name = name, clip = clip, baseFaceBaked = true };
+            var expression = source == NewExpressionSource.CopyExpression
+                ? JsonUtility.FromJson<Expression>(JsonUtility.ToJson(copyFrom)) : new Expression();
+            expression.id = Expression.NewId();
+            expression.name = name;
+            expression.clip = clip;
+            expression.originalClip = null;
+            expression.baseFaceBaked = true;
             MatchExpressionNameToFile(set, expression);
             set.expressions.Add(expression);
             EditorUtility.SetDirty(set);

@@ -8,6 +8,51 @@ namespace Samon.FacialExpressionEditor.Editor
 {
     internal static class EyeLookPoseUtility
     {
+        private static readonly string[] Directions = { "Straight", "Up", "Down", "Left", "Right" };
+
+        public static string ShapeError(ExpressionSet set, GameObject root)
+        {
+            if (!root || string.IsNullOrEmpty(set.eyeLookMeshPath))
+                return "視線用のメッシュを選択してください。";
+            var mesh = root.transform.Find(set.eyeLookMeshPath)?.GetComponent<SkinnedMeshRenderer>()?.sharedMesh;
+            if (!mesh) return "指定した視線用メッシュが見つかりません。選び直してください。";
+            if (set.eyeLookShapes == null || set.eyeLookShapes.Length != 4 ||
+                set.eyeLookShapes.Any(name => string.IsNullOrEmpty(name) || mesh.GetBlendShapeIndex(name) < 0))
+                return "上下左右すべてにメッシュ内のシェイプキーを指定してください。";
+            if (set.eyeLookShapes.Distinct().Count() != 4) return "上下左右にそれぞれ異なるシェイプキーを指定してください。";
+            if (set.eyeLookWeights == null || set.eyeLookWeights.Length != 4 ||
+                set.eyeLookWeights.Any(value => !(value >= 0 && value <= 100)))
+                return "強度は0〜100で指定してください。";
+            return null;
+        }
+
+        public static AnimationClip[] BuildShapePoses(ExpressionSet set, GameObject root)
+        {
+            var error = ShapeError(set, root);
+            if (error != null) throw new InvalidOperationException(error);
+            var poses = new AnimationClip[Directions.Length];
+            try
+            {
+                for (var i = 0; i < poses.Length; i++)
+                {
+                    var clip = poses[i] = new AnimationClip { name = "EyeLook_" + Directions[i] };
+                    for (var j = 0; j < 4; j++)
+                    {
+                        var binding = EditorCurveBinding.FloatCurve(set.eyeLookMeshPath, typeof(SkinnedMeshRenderer),
+                            "blendShape." + set.eyeLookShapes[j]);
+                        AnimationUtility.SetEditorCurve(clip, binding, AnimationCurve.Constant(0, 1,
+                            i == j + 1 ? set.eyeLookWeights[j] : 0f));
+                    }
+                }
+                return poses;
+            }
+            catch
+            {
+                foreach (var pose in poses.Where(p => p)) UnityEngine.Object.DestroyImmediate(pose);
+                throw;
+            }
+        }
+
         public static AnimationClip[] BuildPoses(VRCAvatarDescriptor descriptor)
         {
             if (!descriptor || !descriptor.enableEyeLook)
@@ -15,7 +60,7 @@ namespace Samon.FacialExpressionEditor.Editor
             var settings = descriptor.customEyeLookSettings;
             var eyes = new[] { settings.leftEye, settings.rightEye };
             if (eyes.All(e => !e))
-                throw new InvalidOperationException("Eye LookのLeft Eye／Right Eyeに目のボーンを指定してください。シェイプキーだけの視線は既存クリップを指定してください。");
+                throw new InvalidOperationException("Eye LookのLeft Eye／Right Eyeに目のボーンを指定するか、設定方法で「シェイプキーから生成する」を選んでください。");
             if (eyes[0] && eyes[0] == eyes[1])
                 throw new InvalidOperationException("左右に同じ目のボーンが指定されています。");
             foreach (var eye in eyes.Where(e => e))
@@ -31,7 +76,7 @@ namespace Samon.FacialExpressionEditor.Editor
             {
                 for (var direction = 0; direction < poses.Length; direction++)
                 {
-                    var clip = poses[direction] = new AnimationClip { name = "EyeLook_" + new[] { "Straight", "Up", "Down", "Left", "Right" }[direction] };
+                    var clip = poses[direction] = new AnimationClip { name = "EyeLook_" + Directions[direction] };
                     for (var side = 0; side < eyes.Length; side++)
                     {
                         if (!eyes[side]) continue;
@@ -67,7 +112,8 @@ namespace Samon.FacialExpressionEditor.Editor
         {
             if (!set || !AssetDatabase.GetAssetPath(set).StartsWith("Assets/", StringComparison.Ordinal))
                 throw new InvalidOperationException("先に表情設定をAssets内へ保存してください。");
-            var poses = BuildPoses(descriptor);
+            var poses = set.eyeLookSetupMode == EyeLookSetupMode.GenerateFromBlendShapes
+                ? BuildShapePoses(set, descriptor ? descriptor.gameObject : null) : BuildPoses(descriptor);
             var paths = new System.Collections.Generic.List<string>();
             try
             {
@@ -85,7 +131,7 @@ namespace Samon.FacialExpressionEditor.Editor
                 foreach (var pose in poses.Where(p => p && !AssetDatabase.Contains(p))) UnityEngine.Object.DestroyImmediate(pose);
                 throw;
             }
-            Undo.RecordObject(set, "Eye Lookから視線クリップを生成");
+            Undo.RecordObject(set, "視線クリップを生成");
             set.eyeLookPoses = poses;
             EditorUtility.SetDirty(set);
             AssetDatabase.SaveAssets();

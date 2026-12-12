@@ -488,6 +488,7 @@ namespace Samon.FacialExpressionEditor.Editor
 
         private void DrawStartButtons(StartInfo info)
         {
+            EditorGUILayout.LabelField("作成後はホームでPlay前の必須設定を確認します。元FXだけで瞬きする場合は、まばたきのクリップを手動で指定してください。", EditorStyles.wordWrappedMiniLabel);
             var inScene = AvatarSetup.IsInScene(_startAvatar);
             var current = inScene ? _startAvatar.GetComponentInChildren<FacialExpressionAvatar>(true) : null;
             if (current != null)
@@ -647,6 +648,8 @@ namespace Samon.FacialExpressionEditor.Editor
             _setups = null;
             _avatar = null;
             SetAvatar(target);
+            _tab = Tab.Home;
+            _centerScroll = Vector2.zero;
             EditorGUIUtility.PingObject(prefab.gameObject);
         }
 

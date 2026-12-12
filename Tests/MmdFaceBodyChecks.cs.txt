@@ -1,0 +1,26 @@
+// Erion fixture. Only the temporary clone receives a blink and MMD conversion.
+var source=McpSnippet.Find("/Erion");
+var clone=UnityEngine.Object.Instantiate(source);
+var original=source.GetComponentInChildren<Samon.FacialExpressionEditor.FacialExpressionAvatar>(true).expressionSet;
+var settings=UnityEngine.Object.Instantiate(original);
+var snapshot=EditorJsonUtility.ToJson(original);
+var oldFilter=Debug.unityLogger.filterLogType;try {Debug.unityLogger.filterLogType=LogType.Error;
+ clone.name="FEE032 validation";clone.SetActive(true);
+ var f=clone.GetComponentInChildren<Samon.FacialExpressionEditor.FacialExpressionAvatar>(true);
+ settings.blinkSource=Samon.FacialExpressionEditor.BlinkSourceMode.Generated;settings.blinkPose=null;settings.customBlink=true;settings.blinkShapes=new System.Collections.Generic.List<Samon.FacialExpressionEditor.BlinkShape>{new Samon.FacialExpressionEditor.BlinkShape{path="Face",blendShape="まばたき",closedValue=100}};
+ f.expressionSet=settings;settings.mmdFacePath="Face";settings.mmdConvertFaceToBody=true;
+ var body=clone.transform.Find("Body");
+ var faceObject=clone.transform.Find("Face");
+ var optimize=clone.GetComponents<Component>().FirstOrDefault(c=>c&&c.GetType().Name=="TraceAndOptimize");
+ if(optimize)UnityEngine.Object.DestroyImmediate(optimize);
+ new GameObject("Body_Original").transform.SetParent(clone.transform,false);
+ nadena.dev.ndmf.AvatarProcessor.ProcessAvatar(clone);
+ var d=clone.GetComponent<VRC.SDK3.Avatars.Components.VRCAvatarDescriptor>();
+ var fx=(UnityEditor.Animations.AnimatorController)d.baseAnimationLayers.First(l=>l.type==VRC.SDK3.Avatars.Components.VRCAvatarDescriptor.AnimLayerType.FX).animatorController;
+ var paths=fx.animationClips.SelectMany(c=>AnimationUtility.GetCurveBindings(c)).Where(b=>b.propertyName.StartsWith("blendShape.")).GroupBy(b=>b.path).Select(g=>new{path=g.Key,count=g.Count()}).Take(12).ToArray();
+ var face=clone.transform.Find("Body").GetComponent<SkinnedMeshRenderer>();
+ if(face.transform!=faceObject||body.name!="Body_Original_1"||d.VisemeSkinnedMesh!=face)throw new Exception("Body collision or viseme reference");
+ if(!paths.Any(g=>g.path=="Body")||paths.Any(g=>g.path=="Face"))throw new Exception("FX paths");
+ if(snapshot!=EditorJsonUtility.ToJson(original)||!source.transform.Find("Face")||!source.transform.Find("Body"))throw new Exception("Source changed");
+ return new{paths,meshes=clone.GetComponentsInChildren<SkinnedMeshRenderer>(true).Select(r=>r.name).Take(22).ToArray(),shapes=face.sharedMesh.blendShapeCount,mmd=new[]{"あ","い","う","え","お","まばたき","笑い"}.Where(n=>face.sharedMesh.GetBlendShapeIndex(n)>=0).ToArray(),sourceUnchanged=source.transform.Find("Face")&&source.transform.Find("Body")&&snapshot==EditorJsonUtility.ToJson(original),viseme=d.VisemeSkinnedMesh?d.VisemeSkinnedMesh.name:"-"};
+} finally{Debug.unityLogger.filterLogType=oldFilter;UnityEngine.Object.DestroyImmediate(clone);if(!EditorUtility.IsPersistent(settings))UnityEngine.Object.DestroyImmediate(settings);}

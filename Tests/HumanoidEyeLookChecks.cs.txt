@@ -1,0 +1,34 @@
+// Erion fixture with MMD Body conversion and both humanoid eyes. Simulate the
+// SDK's layer weight changes when evaluating the FX controller outside Play.
+var source=McpSnippet.Find("/Erion");
+var clone=UnityEngine.Object.Instantiate(source);
+var original=source.GetComponentInChildren<Samon.FacialExpressionEditor.FacialExpressionAvatar>(true).expressionSet;
+var settings=UnityEngine.Object.Instantiate(original);
+var snapshot=EditorJsonUtility.ToJson(original);
+var oldFilter=Debug.unityLogger.filterLogType;try {Debug.unityLogger.filterLogType=LogType.Error;
+ clone.name="FEE032 validation";clone.SetActive(true);
+ var f=clone.GetComponentInChildren<Samon.FacialExpressionEditor.FacialExpressionAvatar>(true);
+ f.expressionSet=settings;
+ nadena.dev.ndmf.AvatarProcessor.ProcessAvatar(clone);
+ var d=clone.GetComponent<VRC.SDK3.Avatars.Components.VRCAvatarDescriptor>();
+ var fx=(UnityEditor.Animations.AnimatorController)d.baseAnimationLayers.First(l=>l.type==VRC.SDK3.Avatars.Components.VRCAvatarDescriptor.AnimLayerType.FX).animatorController;
+ var eye=d.customEyeLookSettings.leftEye;
+var idx=Array.FindIndex(fx.layers,l=>l.name.Contains("Manual eye look"));var layer=fx.layers[idx];var manual=layer.stateMachine.states.Single(s=>s.state.name=="Manual").state;var t=(UnityEditor.Animations.BlendTree)manual.motion;
+var a=clone.GetComponent<Animator>();var human=a.GetBoneTransform(HumanBodyBones.LeftEye);var graph=UnityEngine.Playables.PlayableGraph.Create("FEE gaze");try{
+a.cullingMode=AnimatorCullingMode.AlwaysAnimate;
+var p=UnityEngine.Animations.AnimatorControllerPlayable.Create(graph,fx);
+var output=UnityEngine.Animations.AnimationPlayableOutput.Create(graph,"FEE",a);UnityEngine.Playables.PlayableOutputExtensions.SetSourcePlayable(output,p);
+graph.Play();graph.Evaluate(.05f);p.SetBool("FEE/EyeLookEnabled",true);p.SetLayerWeight(idx,1);
+var proxy=eye.Find("FEE_EyeOffset");var body=clone.transform.Find("Body").GetComponent<SkinnedMeshRenderer>();var right=d.customEyeLookSettings.rightEye.Find("FEE_EyeOffset");
+if(!proxy||!right||!body.bones.Contains(proxy)||!body.bones.Contains(right))throw new Exception("Missing skinning targets");
+var baked=new Mesh();Vector3[] baseline=null;try{var values=new System.Collections.Generic.List<object>();foreach(var x in new[]{Vector2.zero,Vector2.left,Vector2.right,Vector2.up,Vector2.down}){p.SetFloat("FEE/EyeLookX",x.x);p.SetFloat("FEE/EyeLookY",x.y);for(int i=0;i<6;i++)graph.Evaluate(.02f);body.BakeMesh(baked,true);var vertices=baked.vertices;
+if(baseline==null)baseline=vertices;
+var delta=vertices.Select((v,k)=>(v-baseline[k]).magnitude).Max();
+if(!p.GetCurrentAnimatorStateInfo(idx).IsName("Manual") || (x!=Vector2.zero&&(delta<.00001f||Quaternion.Angle(proxy.localRotation,Quaternion.identity)<.1f||Quaternion.Angle(right.localRotation,Quaternion.identity)<.1f)))throw new Exception("Eye motion missing "+x);
+values.Add(new{x,delta,left=proxy.localEulerAngles,right=right.localEulerAngles});}
+p.SetBool("FEE/EyeLookEnabled",false);p.SetLayerWeight(idx,0);for(int j=0;j<6;j++)graph.Evaluate(.02f);
+if(Quaternion.Angle(proxy.localRotation,Quaternion.identity)>.01f||Quaternion.Angle(right.localRotation,Quaternion.identity)>.01f)throw new Exception("Eye offsets left active");
+return new{off=proxy.localEulerAngles,skinned=body.bones.Contains(proxy),humanoid=human==eye,values,mask=d.baseAnimationLayers.Last().mask?d.baseAnimationLayers.Last().mask.name:"-",menu=d.expressionsMenu.name};
+}finally{UnityEngine.Object.DestroyImmediate(baked);}
+}finally{graph.Destroy();}
+} finally{Debug.unityLogger.filterLogType=oldFilter;UnityEngine.Object.DestroyImmediate(clone);if(!EditorUtility.IsPersistent(settings))UnityEngine.Object.DestroyImmediate(settings);}

@@ -8,7 +8,7 @@ namespace Samon.FacialExpressionEditor
     /// ジェスチャーの組（UI上の「表情セット」）は GestureSet、表情メニューの項目は MenuNode。
     /// </summary>
     public enum BlinkSourceMode { Legacy, Existing, Generated }
-    public enum EyeLookSetupMode { AssignClips, GenerateFromDescriptor }
+    public enum EyeLookSetupMode { AssignClips, GenerateFromDescriptor, GenerateFromBlendShapes }
 
     [CreateAssetMenu(menuName = "NotSalmon/NSL_Facial Expression Editor/表情データ", fileName = "NSL_表情データ")]
     public class ExpressionSet : ScriptableObject
@@ -46,11 +46,17 @@ namespace Samon.FacialExpressionEditor
         public bool applyBaseFaceToAfk = true;
         // 標準は表情レイヤーだけを停止。予備方式ではFX playable全体を停止する。
         public bool mmdStopEntireFx;
+        public bool mmdConvertFaceToBody;
+        public string mmdFacePath = "";
         public bool mmdUnifyFxWriteDefaults = true;
 
         public float defaultTransitionDuration = 0.1f;
         public bool manualEyeLook;
         public EyeLookSetupMode eyeLookSetupMode;
+        public string eyeLookMeshPath;
+        // 上・下・左・右。正面では4つとも0にする。
+        public string[] eyeLookShapes = new string[4];
+        public float[] eyeLookWeights = { 100f, 100f, 100f, 100f };
         // 正面・上・下・左・右。視線だけを記録したクリップを指定する。
         public AnimationClip[] eyeLookPoses = new AnimationClip[5];
 

@@ -135,12 +135,12 @@ namespace Samon.FacialExpressionEditor.Editor
         {
             if (set == null || root == null) return null;
             if (set.UsesExistingBlink)
-                return set.blinkAnimation != null ? null : "瞬きのクリップが未指定です。「まばたき・口」でクリップを指定するか、専用の瞬きを新規作成してください。このままではビルドできません。";
+                return set.blinkAnimation != null ? null : "瞬きのクリップが未指定です。「まばたき」でクリップを指定するか、専用の瞬きを新規作成してください。このままではビルドできません。";
             if (ResolveBlinkShapes(set, root).Count > 0) return null;
-            return "瞬きが未設定、または対象のシェイプキーがアバターに見つかりません。「まばたき・口」でクリップを指定するか、専用の瞬きを作成して目閉じに使うシェイプキーを追加してください。このままではビルドできません。";
+            return "瞬きが未設定、または対象のシェイプキーがアバターに見つかりません。「まばたき」でクリップを指定するか、専用の瞬きを作成して目閉じに使うシェイプキーを追加してください。このままではビルドできません。";
         }
 
-        private static List<(EditorCurveBinding binding, float closedValue)> ResolveBlinkShapes(ExpressionSet set, GameObject root)
+        internal static List<(EditorCurveBinding binding, float closedValue)> ResolveBlinkShapes(ExpressionSet set, GameObject root)
         {
             var shapes = set.customBlink ? set.blinkShapes : AvatarFaceDefaults.DescriptorBlinkShapes(root.GetComponent<VRCAvatarDescriptor>());
             if (set.UsesExistingBlink && set.blinkAnimation != null)

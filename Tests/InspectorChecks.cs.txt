@@ -1,0 +1,78 @@
+// Erion: render the custom inspectors on disposable copies only.
+var root=McpSnippet.Find("/Erion");
+var source=root.GetComponentInChildren<Samon.FacialExpressionEditor.FacialExpressionAvatar>(true);
+var clone=UnityEngine.Object.Instantiate(root);
+var owner=clone.GetComponentInChildren<Samon.FacialExpressionEditor.FacialExpressionAvatar>(true);
+var set=owner.expressionSet=UnityEngine.Object.Instantiate(source.expressionSet);
+var profile=ScriptableObject.CreateInstance<Samon.FacialExpressionEditor.LipSyncProfile>();
+var window=ScriptableObject.CreateInstance<EditorWindow>();
+var editor=UnityEditor.Editor.CreateEditor(owner);
+var data=UnityEditor.Editor.CreateEditor(set);
+var f=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+var checks=new System.Collections.Generic.List<string>();
+void Check(bool ok,string name){if(!ok)throw new Exception(name);checks.Add(name);}
+try{
+ var report=editor.GetType().GetField("_report",f).GetValue(editor);
+ var current=editor;
+ int draws=0;
+ window.rootVisualElement.Add(new UnityEngine.UIElements.IMGUIContainer(()=>{
+  current.OnInspectorGUI();
+  if(Event.current.type==EventType.Repaint)draws++;
+ }));
+ window.ShowUtility();
+ window.position=new Rect(80,80,340,720);
+ var host=typeof(EditorWindow).GetField("m_Parent",f).GetValue(window);
+ var repaint=host.GetType().GetMethod("RepaintImmediately",f|System.Reflection.BindingFlags.Public);
+ void Draw(string name){
+  var count=draws;
+  repaint.Invoke(host,null);
+  Check(draws>count,name);
+ }
+ int Issues()=>((System.Collections.ICollection)report.GetType().GetField("Issues",f).GetValue(report)).Count;
+ var before=EditorJsonUtility.ToJson(set);
+ var wt=editor.GetType().Assembly.GetType("Samon.FacialExpressionEditor.Editor.ExpressionEditorWindow");
+ var isolated=(EditorWindow)ScriptableObject.CreateInstance(wt);
+ try{
+  wt.GetField("_avatar",f).SetValue(isolated,owner);
+  var tab=wt.GetField("_tab",f);
+  foreach(var name in new[]{"Face","Parts","Blink","Mmd","Lip","Menu"}){
+   wt.GetMethod("SwitchPage",f).Invoke(isolated,new object[]{Enum.Parse(tab.FieldType,name)});
+   Check(tab.GetValue(isolated).ToString()==name,"Page "+name);
+  }
+ }finally{UnityEngine.Object.DestroyImmediate(isolated);}
+ Draw("Scene");
+ Check(Issues()==0,"Ready");
+ Check(before==EditorJsonUtility.ToJson(set),"Read only");
+ var blink=set.blinkAnimation;
+ set.blinkSource=Samon.FacialExpressionEditor.BlinkSourceMode.Existing;
+ set.blinkAnimation=null;
+ Draw("Missing blink");
+ Check(Issues()==1,"Blocking issue");
+ set.blinkAnimation=blink;
+ Draw("Restored blink");
+ Check(Issues()==0,"Cleared");
+ profile.settings.targets.Add(new Samon.FacialExpressionEditor.LipSyncTarget());
+ owner.lipSyncProfile=profile;
+ owner.lipSyncDraftProfileStamp="";
+ Draw("Collapsed");
+ Check(string.IsNullOrEmpty(owner.lipSyncDraftProfileStamp),"No draft writes");
+ editor.GetType().GetField("_showLip",f).SetValue(editor,true);
+ editor.GetType().GetField("_showDetails",f).SetValue(editor,true);
+ Draw("Expanded");
+ var util=editor.GetType().Assembly.GetType("Samon.FacialExpressionEditor.Editor.LipSyncProfileUtility");
+ string Draft()=>(string)util.GetMethod("DraftStatus",f|System.Reflection.BindingFlags.Static).Invoke(null,new object[]{owner});
+ Check(Draft()=="","Saved");
+ var mesh=clone.GetComponentInChildren<SkinnedMeshRenderer>(true);
+ util.GetMethod("Bind").Invoke(null,new object[]{owner,owner.lipSyncSwitch.targets[0].id,mesh});
+ Check(Draft()==""&&owner.lipSyncSwitch.targets[0].mesh==mesh,"Local mesh only");
+ owner.lipSyncSwitch.enabled=true;
+ Check(Draft().Contains("未保存")&&!profile.settings.enabled,"Draft only");
+ owner.expressionSet=null;
+ Draw("Blank");
+ current=data;
+ Draw("Data");
+ return new{passed=checks.Count,checks};
+}finally{
+ window.Close();
+ foreach(var o in new UnityEngine.Object[]{editor,data,clone,set,profile})UnityEngine.Object.DestroyImmediate(o);
+}

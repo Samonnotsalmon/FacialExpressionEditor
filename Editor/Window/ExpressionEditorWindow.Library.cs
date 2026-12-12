@@ -129,7 +129,7 @@ namespace Samon.FacialExpressionEditor.Editor
                 HandleDragSource(rect, clip);
                 if (DrawCell(rect, expression != null ? ExpressionThumbnail(expression) : ClipThumbnail(clip), expression?.name ?? clip.name,
                         expression != null ? IsSelected(SelectionKind.Expression, expression.id, null) : IsSelected(SelectionKind.Clip, null, clip),
-                        hidden ? "非表示" : !used ? "未割り当て" : _usage.IsUsedByPart(clip) ? "パーツ使用中" : "使用中",
+                        hidden ? "非表示" : !used ? "未割り当て" : _usage.IsUsedByPart(clip) ? $"パーツ含む {_usage.Of(clip).Count}" : $"使用中 {_usage.Of(clip).Count}",
                         used ? new Color(0.22f, 0.38f, 0.24f, 0.9f) : new Color(0.6f, 0.4f, 0.12f, 0.9f),
                         moving ? "▶ 動く表情" : null))
                 {
@@ -154,8 +154,31 @@ namespace Samon.FacialExpressionEditor.Editor
         private void ShowNewExpressionMenu(ExpressionSet set, Expression copySource, System.Action<string> assign = null, string place = null)
         {
             var menu = new GenericMenu();
+            if (assign != null)
+            {
+                var selected = _selectionKind == SelectionKind.Clip ? _selectedClip :
+                    _selectionKind == SelectionKind.Expression || _selectionKind == SelectionKind.Fist
+                        ? set.FindExpression(_selectedId)?.clip : null;
+                if (selected)
+                {
+                    menu.AddItem(new GUIContent("選択中のクリップを割り当てる"), false, () =>
+                    {
+                        if (!this || !selected || set != Set) return;
+                        Modify(set, $"{place}に割り当て", () =>
+                            assign(ExpressionSetUtility.FindOrCreateExpression(set, selected).id));
+                        MarkLibraryDirty();
+                        Repaint();
+                    });
+                    menu.AddSeparator("");
+                }
+            }
             menu.AddItem(new GUIContent("ベース顔から作成して調整"), false,
                 () => CreateExpressionFromBase(set, assign, place));
+            var duplicate = copySource ?? (_selectionKind == SelectionKind.Expression || _selectionKind == SelectionKind.Fist
+                ? set.FindExpression(_selectedId) : null);
+            if (duplicate?.clip != null)
+                menu.AddItem(new GUIContent($"「{duplicate.name.Replace('/', '／')}」を複製して編集"), false,
+                    () => CreateExpressionFromBase(set, assign, place, duplicate));
             menu.AddItem(new GUIContent("クリップを合成して作成"), false, () => OpenComposer(set, copySource, assign, place));
             menu.ShowAsContext();
         }
@@ -170,13 +193,18 @@ namespace Samon.FacialExpressionEditor.Editor
             }, place);
         }
 
-        private void CreateExpressionFromBase(ExpressionSet set, System.Action<string> assign, string place)
+        private void CreateExpressionFromBase(ExpressionSet set, System.Action<string> assign, string place, Expression source = null)
         {
-            var name = "新しい表情";
-            for (var i = 2; set.expressions.Any(e => e.name == name); i++) name = $"新しい表情 {i}";
-
-            var expression = ExpressionSetUtility.CreateExpression(set, name, ExpressionSetUtility.NewExpressionSource.CurrentFace, null, AvatarRoot, Variant);
-            if (expression == null) return;
+            var prefix = source == null ? "新しい表情" : source.name + " 複製";
+            var name = prefix;
+            for (var i = 2; set.expressions.Any(e => e.name == name); i++) name = $"{prefix} {i}";
+            var mode = source == null ? ExpressionSetUtility.NewExpressionSource.CurrentFace : ExpressionSetUtility.NewExpressionSource.CopyExpression;
+            var expression = ExpressionSetUtility.CreateExpression(set, name, mode, source, AvatarRoot, Variant);
+            if (expression == null)
+            {
+                ShowNotification(new GUIContent("表情を作成できませんでした。元のクリップを確認してください。"));
+                return;
+            }
             if (assign != null) Modify(set, $"{place}に新しい表情を割り当て", () => assign(expression.id));
             MarkLibraryDirty();
             Select(SelectionKind.Expression, expression.id, null);

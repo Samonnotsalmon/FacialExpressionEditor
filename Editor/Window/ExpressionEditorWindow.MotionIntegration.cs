@@ -22,7 +22,17 @@ namespace Samon.FacialExpressionEditor.Editor
             EditorGUILayout.LabelField("元の表情を優先する場面", EditorStyles.boldLabel);
             EditorGUILayout.HelpBox("ダンスやAFK中に、このエディタの制御を一時停止して元アバターの表情を使います。終了後は、保持していた固定表情・パーツの選択、または現在のジェスチャーへ戻ります。", MessageType.None);
             MotionIntegration.Initialize(set, Descriptor);
-            DrawMmdIntegration(set);
+            DrawMotionPicker(set);
+            if (_tab == Tab.Afk)
+            {
+                DrawAfkSection(set);
+                return;
+            }
+            DrawOtherMotions(set);
+        }
+
+        private void DrawAfkSection(ExpressionSet set)
+        {
             EditorGUILayout.Space(12);
             EditorGUILayout.LabelField("AFKの表情", EditorStyles.boldLabel);
             EditorGUILayout.LabelField("元アバターのAFKモーションを使います。ベース顔を反映して崩れる部分は、AFKの表情を編集して調整できます。", EditorStyles.wordWrappedMiniLabel);
@@ -33,6 +43,10 @@ namespace Samon.FacialExpressionEditor.Editor
                 : "現在、AFK中に通常・固定表情を停止する設定は無効です。", EditorStyles.wordWrappedMiniLabel);
             _showAfkDetails = EditorGUILayout.Foldout(_showAfkDetails, "詳細：AFKの優先条件・停止する機能", true);
             if (_showAfkDetails) DrawMotionRules(set, true);
+        }
+
+        private void DrawOtherMotions(ExpressionSet set)
+        {
             EditorGUILayout.Space(12);
             EditorGUILayout.LabelField("その他モーションの表情", EditorStyles.boldLabel);
             EditorGUILayout.LabelField("付属ダンスなどの再生中は、そのアニメーションの表情を優先します。終了後は固定表情・パーツの選択、または現在のジェスチャーへ戻ります。", EditorStyles.wordWrappedMiniLabel);
@@ -44,6 +58,36 @@ namespace Samon.FacialExpressionEditor.Editor
         private void DrawMmdIntegration(ExpressionSet set)
         {
             EditorGUILayout.LabelField("MMD対応", EditorStyles.boldLabel);
+            var convert = EditorGUILayout.ToggleLeft("ビルド時に顔メッシュをアバター直下の Body に変更", set.mmdConvertFaceToBody);
+            if (convert != set.mmdConvertFaceToBody)
+                Modify(set, "MMD用の顔変換", () =>
+                {
+                    set.mmdConvertFaceToBody = convert;
+                    if (!convert || !string.IsNullOrEmpty(set.mmdFacePath) || !AvatarRoot) return;
+                    var face = set.faceMeshPaths.Count == 1 ? AvatarRoot.transform.Find(set.faceMeshPaths[0]) : null;
+                    if (!face) face = AvatarSetup.FaceRenderer(AvatarRoot)?.transform;
+                    if (face) set.mmdFacePath = AnimationUtility.CalculateTransformPath(face, AvatarRoot.transform);
+                });
+            if (convert && AvatarRoot)
+            {
+                var root = AvatarRoot.transform;
+                var paths = AvatarRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true)
+                    .Where(r => r.transform != root && r.sharedMesh && r.sharedMesh.blendShapeCount > 0)
+                    .Select(r => AnimationUtility.CalculateTransformPath(r.transform, root)).ToList();
+                var current = paths.IndexOf(set.mmdFacePath) + 1;
+                var pick = EditorGUILayout.Popup("対象の顔", current, new[] { "選択してください" }.Concat(paths).ToArray());
+                if (pick != current) Modify(set, "MMD用の顔を選択", () => set.mmdFacePath = pick == 0 ? "" : paths[pick - 1]);
+                var issue = MmdFaceBody.Validate(root, set.mmdFacePath, out var target);
+                if (issue != null) EditorGUILayout.HelpBox(issue, MessageType.Error);
+                else
+                {
+                    EditorGUILayout.LabelField("ビルド後", set.mmdFacePath == "Body" ? "Body（変更なし）" : set.mmdFacePath + " → Body");
+                    if (root.Find("Body") && root.Find("Body") != target)
+                        EditorGUILayout.LabelField("既存の Body", "Body → " + MmdFaceBody.FreeName(root));
+                    if (target.parent != root)
+                        EditorGUILayout.HelpBox("直下へ移動すると、元の親の表示切替や動きが顔に伝わらなくなります。Playで確認してください。", MessageType.Warning);
+                }
+            }
             var unify = EditorGUILayout.ToggleLeft(new GUIContent(
                 "ビルド時にFX全体のWrite Defaultsを一括ONにする",
                 "初期値はON。ビルド用FXを一括ONにします。OFFにすると各ステートの設定を保持します。元アセットは変更しません。"), set.mmdUnifyFxWriteDefaults);

@@ -1,0 +1,74 @@
+// Execute in Erion. Isolate settings and clip assets in a unique temporary folder.
+var avatar=McpSnippet.Find("/Erion");
+var original=avatar.GetComponentInChildren<Samon.FacialExpressionEditor.FacialExpressionAvatar>(true);
+var before=EditorJsonUtility.ToJson(original.expressionSet);
+var asm=typeof(Samon.FacialExpressionEditor.Editor.FxImporter).Assembly;
+var wt=asm.GetType("Samon.FacialExpressionEditor.Editor.ExpressionEditorWindow");
+var flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+var win=(EditorWindow)ScriptableObject.CreateInstance(wt);
+var checks=new System.Collections.Generic.List<string>();
+void Check(bool value,string label){if(!value)throw new Exception(label); checks.Add(label);}
+var dir="Assets/__FEE_UI_"+Guid.NewGuid().ToString("N");
+AssetDatabase.CreateFolder("Assets",dir.Substring(7));
+var clone=UnityEngine.Object.Instantiate(avatar);
+try{
+ var owner=clone.GetComponentInChildren<Samon.FacialExpressionEditor.FacialExpressionAvatar>(true);
+ var set=UnityEngine.Object.Instantiate(original.expressionSet);
+ set.usesSettingsFolder=false;
+ AssetDatabase.CreateAsset(set,dir+"/Set.asset");
+ owner.expressionSet=set;
+ wt.GetField("_avatar",flags).SetValue(win,owner);
+ var tab=wt.GetField("_tab",flags);
+ void Page(string name)=>tab.SetValue(win,Enum.Parse(tab.FieldType,name));
+ bool Library()=> (bool)wt.GetProperty("ShowLibrary",flags).GetValue(win);
+ int Errors(){
+  var report=wt.GetField("_report",flags).GetValue(win);
+  report.GetType().GetMethod("CheckRequiredSettings",flags).Invoke(report,new object[]{owner,set});
+  return ((System.Collections.ICollection)wt.GetProperty("_issues",flags).GetValue(win)).Count;
+ }
+ Page("Menu");Check(Library(),"Assignment library");
+ Page("Face");Check(!Library(),"Flags without library");
+ Page("Parts");Check(!Library(),"Parts full width");
+ wt.GetField("_partLibrary",flags).SetValue(win,true);Check(Library(),"Parts import");
+ Check(Errors()==0,"Erion ready");
+ var blink=set.blinkAnimation;
+ set.blinkSource=Samon.FacialExpressionEditor.BlinkSourceMode.Existing;
+ set.blinkAnimation=null;
+ var snapshot=EditorJsonUtility.ToJson(set);
+ Check(Errors()==1&&snapshot==EditorJsonUtility.ToJson(set),"Missing blink, no mutation");
+ set.mmdConvertFaceToBody=true;set.mmdFacePath="Missing";
+ Check(Errors()==2,"Blink and Body missing");
+ set.blinkAnimation=blink;Check(Errors()==1,"Manual blink resolves only blink");
+ set.mmdConvertFaceToBody=false;set.mouthCancelAnimation=null;
+ Check(Errors()==0,"Disabled Body and optional mouth");
+ set.mmdFacePath="Face";set.mmdConvertFaceToBody=true;
+ set.manualEyeLook=true;set.eyeLookPoses=new AnimationClip[5];
+ Check(Errors()==1,"Eye clips required when enabled");
+ set.manualEyeLook=false;
+ owner.lipSyncProfile=null;owner.lipSyncSwitch=new Samon.FacialExpressionEditor.LipSyncSwitchSettings{enabled=true,schemaVersion=4};
+ Check(Errors()==1,"Enabled lip sync requires targets");
+ owner.lipSyncSwitch.enabled=false;Check(Errors()==0,"Restored readiness");
+ var source=new Samon.FacialExpressionEditor.Expression{name="CopySource",clip=blink,enableBlink=false,baseFaceBaked=true};
+ var util=asm.GetType("Samon.FacialExpressionEditor.Editor.ExpressionSetUtility");
+ var create=util.GetMethod("CreateExpression");
+ var mode=Enum.Parse(create.GetParameters()[2].ParameterType,"CopyExpression");
+ var copy=(Samon.FacialExpressionEditor.Expression)create.Invoke(null,new object[]{set,"UITest",mode,source,clone,null});
+ Check(copy.clip&&copy.clip!=blink&&copy.id!=source.id&&!copy.enableBlink&&copy.fixedSwitchEffect!=source.fixedSwitchEffect,"Independent copy and flags");
+ Check(AssetDatabase.GetAssetPath(copy.clip).StartsWith(dir+"/"),"Copy path");
+ var toggle=wt.GetMethod("SetExpressionFlag",flags);
+ Undo.IncrementCurrentGroup();
+ toggle.Invoke(win,new object[]{set,copy,0,true});
+ Undo.FlushUndoRecordObjects();
+ Check(copy.enableBlink&&!source.enableBlink,"Flag isolated");
+ var copyId=copy.id;
+ Undo.PerformUndo();
+ Check(!set.FindExpression(copyId).enableBlink,"Flag undo");
+ Undo.PerformRedo();
+ Check(set.FindExpression(copyId).enableBlink,"Flag redo");
+ Check(before==EditorJsonUtility.ToJson(original.expressionSet),"Source unchanged");
+ return new{passed=checks.Count,checks};
+}finally{
+ UnityEngine.Object.DestroyImmediate(win);
+ UnityEngine.Object.DestroyImmediate(clone);
+ AssetDatabase.DeleteAsset(dir);
+}
