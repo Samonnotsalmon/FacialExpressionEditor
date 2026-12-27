@@ -11,6 +11,60 @@ namespace Samon.FacialExpressionEditor.Editor
         private const float MenuIndent = 18f;
         private const string MenuNodeDragKey = "FacialExpressionEditor.MenuNode";
 
+        // Use node IDs because validation builds its plan on a disposable copy.
+        internal sealed class SelectionPages
+        {
+            internal readonly Dictionary<string, string> Starts = new Dictionary<string, string>();
+            internal readonly Dictionary<string, int> Counts = new Dictionary<string, int>();
+
+            internal void Clear()
+            {
+                Starts.Clear();
+                Counts.Clear();
+            }
+
+            internal void Collect(ExpressionSet set, BuildPlan plan)
+            {
+                // A single non-empty set without fixed entries is flattened into 表情選択.
+                if (!plan.UsesEmoteParameter || (plan.Modes.Count(m => m.Emotes.Count > 0) == 1 &&
+                    !set.menu.Any(n => n.kind == MenuNodeKind.Expression && set.FindExpression(n.expressionId) != null))) return;
+
+                bool Visit(string parent, string name)
+                {
+                    var items = new List<MenuNode>();
+                    foreach (var node in ExpressionSetUtility.Children(set, parent))
+                    {
+                        bool included = node.kind == MenuNodeKind.Folder ? Visit(node.id, node.name) :
+                            node.kind == MenuNodeKind.Expression ? set.FindExpression(node.expressionId) != null :
+                            plan.ModeOf(node)?.Emotes.Count > 0;
+                        if (included) items.Add(node);
+                    }
+                    if (items.Count == 0) return false;
+                    // 固定解除 and Base precede the editable entries only at the root.
+                    int offset = parent == "" ? 2 : 0;
+                    int remaining = items.Count + offset;
+                    var starts = new List<string> { items[0].id };
+                    while (remaining > 0)
+                    {
+                        remaining -= GenerateMenuPass.FirstPageSize(remaining);
+                        if (remaining > 0) starts.Add(items[items.Count - remaining].id);
+                    }
+                    if (starts.Count > 1)
+                    {
+                        Counts[parent] = starts.Count;
+                        for (int i = 0; i < starts.Count; i++)
+                            Starts[starts[i]] = $"{i + 1} / {starts.Count} ページ　{name}" +
+                                (i == 0 && offset > 0 ? "（固定解除・Baseを含む）" : "");
+                    }
+                    return true;
+                }
+                Visit("", "表情選択");
+            }
+        }
+
+        private string PageSuffix(MenuNode folder) =>
+            _report.Pages.Counts.TryGetValue(folder.id, out var count) ? $"　{count}ページ" : "";
+
         [SerializeField] private string _selectedNodeId;
         [SerializeField] private bool _showSwitchEffect;
         [SerializeField] private bool _showMenuTools;
@@ -51,7 +105,7 @@ namespace Samon.FacialExpressionEditor.Editor
             {
                 var rect = GUILayoutUtility.GetRect(0, 24, GUILayout.ExpandWidth(true));
                 HandleMenuDrop(set, rect, folder);
-                if (GUI.Button(rect, new string('　', depth) + folder.name + "  ›", EditorStyles.miniButton))
+                if (GUI.Button(rect, new string('　', depth) + folder.name + PageSuffix(folder) + "  ›", EditorStyles.miniButton))
                 {
                     _organizeMenu = true;
                     _selectedNodeId = folder.id;
@@ -98,6 +152,15 @@ namespace Samon.FacialExpressionEditor.Editor
             var defaultNode = ExpressionSetUtility.DefaultMode(set);
             foreach (var (node, depth) in VisibleMenuRows(set))
             {
+                if (_report.Pages.Starts.TryGetValue(node.id, out var label))
+                {
+                    var divider = GUILayoutUtility.GetRect(width, 22);
+                    divider.xMin += depth * MenuIndent + 4;
+                    if (Event.current.type == EventType.Repaint)
+                        EditorGUI.DrawRect(divider, new Color(0.22f, 0.56f, 0.85f, 0.22f));
+                    divider.xMin += 6;
+                    GUI.Label(divider, new GUIContent(label, "ゲーム内の「表情選択」で、この下の項目からページが始まります。"), EditorStyles.miniBoldLabel);
+                }
                 DrawMenuRow(set, node, depth, node == defaultNode, width);
             }
 
@@ -217,7 +280,7 @@ namespace Samon.FacialExpressionEditor.Editor
             switch (node.kind)
             {
                 case MenuNodeKind.Folder:
-                    kindLabel = $"フォルダ（{ExpressionSetUtility.Children(set, node.id).Count()} 件）";
+                    kindLabel = $"フォルダ（{ExpressionSetUtility.Children(set, node.id).Count()} 件）" + PageSuffix(node);
                     break;
                 case MenuNodeKind.GestureSet:
                     var gestureSet = set.FindGestureSet(node.gestureSetId);

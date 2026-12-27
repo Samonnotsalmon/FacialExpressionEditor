@@ -1,0 +1,48 @@
+// Compare the editor's page starts with the generated VRC menu. No scene or asset writes.
+var asm=typeof(Samon.FacialExpressionEditor.Editor.FxImporter).Assembly;
+var f=System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance;
+var type=asm.GetType("Samon.FacialExpressionEditor.Editor.ExpressionEditorWindow+SelectionPages");
+var build=asm.GetType("Samon.FacialExpressionEditor.Editor.BuildPlan").GetMethod("Create");
+var generate=asm.GetType("Samon.FacialExpressionEditor.Editor.GenerateMenuPass").GetMethod("CreateMenu",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic);
+int passed=0;
+void DisposeMenu(VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionsMenu menu){
+ if(!menu)return;
+ foreach(var c in menu.controls)if(c.subMenu)DisposeMenu(c.subMenu);
+ UnityEngine.Object.DestroyImmediate(menu);
+}
+foreach(bool nested in new[]{false,true})
+foreach(int count in new[]{1,6,7,8,9,13,14,15,16,22,23}){
+ var set=ScriptableObject.CreateInstance<Samon.FacialExpressionEditor.ExpressionSet>();
+ VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionsMenu root=null;
+ try{
+  var parent="";
+  if(nested)foreach(var name in new[]{"Outer","Inner"}){
+   var folder=new Samon.FacialExpressionEditor.MenuNode{kind=Samon.FacialExpressionEditor.MenuNodeKind.Folder,parentId=parent,name=name};
+   set.menu.Add(folder);parent=folder.id;
+  }
+  for(int i=0;i<count;i++){
+   if(i==3)set.menu.Add(new Samon.FacialExpressionEditor.MenuNode{kind=Samon.FacialExpressionEditor.MenuNodeKind.Folder,parentId=parent,name="Empty"});
+   var e=new Samon.FacialExpressionEditor.Expression{name="E"+i};
+   set.expressions.Add(e);
+   set.menu.Add(new Samon.FacialExpressionEditor.MenuNode{kind=Samon.FacialExpressionEditor.MenuNodeKind.Expression,id=e.name,parentId=parent,expressionId=e.id});
+  }
+  if(count==16)set.menu.Reverse();
+  var plan=build.Invoke(null,new object[]{set});
+  var pages=Activator.CreateInstance(type,true);
+  type.GetMethod("Collect",f).Invoke(pages,new object[]{set,plan});
+  var starts=(System.Collections.Generic.Dictionary<string,string>)type.GetField("Starts",f).GetValue(pages);
+  root=(VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionsMenu)generate.Invoke(null,new object[]{null,set,plan,new System.Collections.Generic.Dictionary<string,Texture2D>(),null});
+  var menu=root.controls[0].subMenu.controls.First(c=>c.name=="表情選択").subMenu;
+  if(nested)menu=menu.controls.First(c=>c.name=="Outer").subMenu.controls[0].subMenu;
+  var expected=new System.Collections.Generic.List<string>();
+  while(menu){
+   expected.Add(menu.controls.First(c=>c.name.StartsWith("E")).name);
+   menu=menu.controls.FirstOrDefault(c=>c.name=="次へ")?.subMenu;
+  }
+  if(expected.Count==1)expected.Clear();
+  if(starts.Count!=expected.Count||expected.Where((id,i)=>!starts.ContainsKey(id)||!starts[id].StartsWith((i+1)+" / "+expected.Count+" ")).Any())
+   throw new Exception("Page mismatch nested="+nested+" count="+count);
+  passed++;
+ }finally{DisposeMenu(root);UnityEngine.Object.DestroyImmediate(set);}
+}
+return new{passed};

@@ -20,6 +20,9 @@ namespace Samon.FacialExpressionEditor.Editor
     {
         private const int MaxControls = 8;
 
+        internal static int FirstPageSize(int remaining) =>
+            remaining <= MaxControls ? remaining : MaxControls - 1;
+
         public override string DisplayName => "表情メニューを生成";
 
         protected override void Execute(BuildContext context)
@@ -321,14 +324,15 @@ namespace Samon.FacialExpressionEditor.Editor
         {
             var menu = ScriptableObject.CreateInstance<VRCExpressionsMenu>();
             menu.name = name;
-            if (controls.Count <= MaxControls)
+            var take = FirstPageSize(controls.Count);
+            if (take == controls.Count)
             {
                 menu.controls = controls;
             }
             else
             {
-                menu.controls = controls.Take(MaxControls - 1).ToList();
-                var next = SubMenu("次へ", Menu(context, name, controls.Skip(MaxControls - 1).ToList(), nextIcon));
+                menu.controls = controls.Take(take).ToList();
+                var next = SubMenu("次へ", Menu(context, name, controls.Skip(take).ToList(), nextIcon));
                 next.icon = nextIcon;
                 menu.controls.Add(next);
             }

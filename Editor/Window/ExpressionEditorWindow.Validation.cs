@@ -64,9 +64,10 @@ namespace Samon.FacialExpressionEditor.Editor
             }
             internal readonly List<string> LegacyWarnings = new List<string>();
             internal int AssignedCount;
+            internal readonly SelectionPages Pages = new SelectionPages();
             internal string WriteDefaultsWarning;
 
-            internal void Evaluate(FacialExpressionAvatar avatar)
+            internal void Evaluate(FacialExpressionAvatar avatar, bool includePages = false)
             {
                 var set = avatar.expressionSet;
                 var descriptor = AvatarSetup.AvatarRootOf(avatar).GetComponent<VRCAvatarDescriptor>();
@@ -76,7 +77,9 @@ namespace Samon.FacialExpressionEditor.Editor
                 try
                 {
                     AssignedCount = ExpressionSetUtility.AssignedExpressions(copy).Count;
-                    BuildPlan.Create(copy);
+                    Pages.Clear();
+                    var plan = BuildPlan.Create(copy);
+                    if (includePages) Pages.Collect(copy, plan);
                 }
                 catch (InvalidOperationException e) { Issues.Add((Tab.Menu, e.Message)); }
                 finally { DestroyImmediate(copy); }
@@ -116,7 +119,7 @@ namespace Samon.FacialExpressionEditor.Editor
 
         private void DrawBuildSetupWarnings(ExpressionSet set)
         {
-            if (Event.current.type == EventType.Layout) _report.Evaluate(_avatar);
+            if (Event.current.type == EventType.Layout) _report.Evaluate(_avatar, _tab == Tab.Menu);
 
             using (new EditorGUILayout.HorizontalScope(EditorStyles.helpBox))
             {
